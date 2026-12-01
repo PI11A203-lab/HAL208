@@ -1567,6 +1567,8 @@ function enterCameraLoss() {
   // 体験中は選択へ戻す。装着中は選択へ戻す（experience.js の RESET / BACK の挙動を確認すること）
   if (exp.phase === PHASES.ACTION) exp = reduceExperience(exp, { type: EVENTS.BACK });
   else if (exp.phase === PHASES.EQUIPPING) exp = reduceExperience(exp, { type: EVENTS.RESET });
+  // 手のカーソル（#36）も消す（映像が止まると、最後の位置のまま画面に残るため）
+  handPointer.reset(); handMenu.reset(); handPointing = false; handCursor.update(null, 0); $("handMenu").hidden = true;
   syncPhaseUI();
 }
 
