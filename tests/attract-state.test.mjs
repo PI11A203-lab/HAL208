@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ATTRACT, ATTRACT_DEFAULTS, createAttract, personPresent, presence, showcaseIndex } from '../project-chrome/js/attract-state.js';
+import { ATTRACT, ATTRACT_DEFAULTS, createAttract, personPresent, presence, showcaseIndex, shouldResetAfterCameraLoss } from '../project-chrome/js/attract-state.js';
 
 // 肩（11・12）だけを置いた Pose。x：肩の中心、w：肩幅（映像の幅に対する割合）
 function pose(x = 0.5, w = 0.2, vis = 1) {
@@ -108,4 +108,18 @@ test('終わる前の警告：いなくなって leaveSec−warnSec を過ぎた
   // 購入中は長い時間に合わせて、最後の3秒だけ
   assert.equal(a.update({ present: false, hold: true }, 30).countdown, 0);
   assert.equal(a.update({ present: false, hold: true }, 36.1).countdown, 3);
+});
+
+test('カメラ復旧：長く切れていたら前の人の設定を初期化し、短い途切れなら続ける', () => {
+  assert.equal(shouldResetAfterCameraLoss(2), false, '短い途切れは同じ人が続ける');
+  assert.equal(shouldResetAfterCameraLoss(7.9), false);
+  assert.equal(shouldResetAfterCameraLoss(8), true, 'leaveSec 以上は次の人のために初期化');
+  assert.equal(shouldResetAfterCameraLoss(60), true);
+});
+
+test('カメラ復旧：購入中は holdLeaveSec まで待ち、時間が分からない時は初期化しない', () => {
+  assert.equal(shouldResetAfterCameraLoss(20, { hold: true }), false, 'QR を読み取る間は続ける');
+  assert.equal(shouldResetAfterCameraLoss(30, { hold: true }), true);
+  assert.equal(shouldResetAfterCameraLoss(5, { leaveSec: 4 }), true, '設定の時間を使う');
+  for (const v of [NaN, undefined, null, -1, Infinity]) assert.equal(shouldResetAfterCameraLoss(v), false, String(v));
 });

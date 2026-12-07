@@ -1423,7 +1423,7 @@ function updateHud(now) {
 /* ---------------- 待機画面（アトラクトモード） ---------------- */
 // 誰もいない時：暗くしたライブ映像に「カメラの前に立ってください」と立ち位置、右にショーケース。
 // 人が1秒いたら開始（関節が光る→WELCOME）。いなくなって一定時間たったら、スタッフ用リセットと同じ処理をして待機へ戻る
-import { createAttract, presence, ATTRACT_DEFAULTS } from './attract-state.js';
+import { createAttract, presence, ATTRACT_DEFAULTS, shouldResetAfterCameraLoss } from './attract-state.js';
 import { createAttractView } from './attract-ui.js';
 import { createHandTips, renderHandTip } from './hand-tips.js';
 const handTips = createHandTips();   // 初めての来場者向けの操作案内（来場者ごとに1回）
@@ -1578,8 +1578,19 @@ function setCamPanel(show, text = "") {
   $("camRetry").disabled = camState === "starting";
 }
 
+let camLostAt = null;   // カメラが切れた時刻（秒）。復旧したら null に戻す
 function onCameraChange({ state, reason, width, height }) {
   camState = state;
+  const nowSec = performance.now() / 1000;
+  if ((state === "lost" || state === "error") && camLostAt === null) camLostAt = nowSec;
+  if (state === "ready" && camLostAt !== null) {
+    // 長く切れていた時は、前の人の装備・顔の設定・購入を次の人に引き継がないよう全て初期化する（RESET と同じ）
+    const lostSec = nowSec - camLostAt;
+    camLostAt = null;
+    if (shouldResetAfterCameraLoss(lostSec, { ...ATTRACT_MODE, hold: Boolean(purchase?.active) })) {
+      setStaffConfirm(false); doReset(); handTips.reset();
+    }
+  }
   // 待機画面：カメラが使えない間は隠し（カメラの案内を見せる）、使えるようになったら待機から始め直す
   if (state !== "ready") attractView.render("active", 1, 0, null);
   else if (attractOn) attract.reset(performance.now() / 1000);

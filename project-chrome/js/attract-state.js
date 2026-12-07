@@ -88,3 +88,12 @@ export function showcaseIndex(now, count, cycleSec = 4) {
   if (!(count > 0)) return -1;
   return Math.floor(Math.max(0, now) / cycleSec) % count;
 }
+
+// カメラが切れてから復旧した時に、前の人の設定（装備・顔・購入など）を消すかを決める。
+// 待機画面の「いなくなったら終わる」と同じ時間を使う：その間カメラが使えなかったなら、
+// 前の人はもう離れていて、次の人が来ている可能性があるため。短い途切れなら同じ人がそのまま続けられる。
+// 購入中（QR の表示中など）は holdLeaveSec まで待つ。lostSec が分からない時（初回の起動など）は消さない。
+export function shouldResetAfterCameraLoss(lostSec, { hold = false, leaveSec = ATTRACT_DEFAULTS.leaveSec, holdLeaveSec = ATTRACT_DEFAULTS.holdLeaveSec } = {}) {
+  if (!Number.isFinite(lostSec) || lostSec < 0) return false;
+  return lostSec >= (hold ? holdLeaveSec : leaveSec);
+}
