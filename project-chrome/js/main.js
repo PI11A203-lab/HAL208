@@ -993,7 +993,7 @@ function updateFace(now) {
 
 /* ---------------- デザインとUI ---------------- */
 const $ = id => document.getElementById(id);
-import { DESIGNS, DEFAULTS, ARM_TUNING, ARM_MODELS, BODY_FIT, GADGET, FLAME, EAR_MODELS, MATERIAL_PRESETS, DEMO_PRESETS, HAND_POINTER } from './config.js?v=33-develop-merge';
+import { DESIGNS, DEFAULTS, ARM_TUNING, ARM_MODELS, BODY_FIT, GADGET, FLAME, EAR_MODELS, MATERIAL_PRESETS, DEMO_PRESETS, ATTRACT_MODE, HAND_POINTER } from './config.js?v=33-develop-merge';
 import {
   APPEARANCE_KEYS, createAppearanceState, selectPreset, editDraft,
   applyDraft, switchDesign, resetAppearance,
@@ -1420,6 +1420,43 @@ function updateHud(now) {
   });
 }
 
+/* ---------------- 待機画面（アトラクトモード） ---------------- */
+// 誰もいない時：暗くしたライブ映像に「カメラの前に立ってください」と立ち位置、右にショーケース。
+// 人が1秒いたら開始（関節が光る→WELCOME）。いなくなって一定時間たったら、スタッフ用リセットと同じ処理をして待機へ戻る
+import { createAttract, presence, ATTRACT_DEFAULTS, shouldResetAfterCameraLoss } from './attract-state.js';
+import { createAttractView } from './attract-ui.js';
+import { createHandTips, renderHandTip } from './hand-tips.js';
+const handTips = createHandTips();   // 初めての来場者向けの操作案内（来場者ごとに1回）
+const attract = createAttract(ATTRACT_MODE);
+const attractView = createAttractView({
+  cycleSec: ATTRACT_MODE.cycleSec,
+  items: [
+    ...Object.entries(DESIGNS).map(([key, d]) => ({ category: 'ARMS', name: d.name, desc: d.desc, img: `./assets/shop/${key}.png` })),
+    { category: 'MASK', name: 'PROTOTYPE 04', desc: '機械式ハーフマスク', img: './assets/shop/mask-prototype.png' },
+    { category: 'MASK', name: 'ONI 04 / 鬼面', desc: '赤いLEDと牙のある鬼面', img: './assets/shop/mask-oni.png' },
+    { category: 'MASK', name: 'RABBIT 04 / ウサギ', desc: '白い外装のウサギマスク', img: './assets/shop/mask-rabbit.png' },
+    { category: 'HEAD', name: 'PROTOTYPE 04', desc: '機械式猫耳', img: './assets/shop/cat.png' },
+    { category: 'HEAD', name: 'RABBIT LED', desc: 'LEDウサギ耳', img: './assets/shop/rabbit.png' },
+  ],
+});
+let attractOn = ATTRACT_MODE.enabled;
+$("attractOn").checked = attractOn;
+$("attractOn").onchange = e => {
+  attractOn = e.target.checked;
+  const now = performance.now() / 1000;
+  if (attractOn) attract.reset(now); else attract.skip(now);
+};
+function updateAttract(result, now) {
+  if (!attractOn) { attractView.render('active', 1, now, null); return; }
+  const lm = result.landmarks?.[0] ?? null;
+  // 購入中（QR の読み取りで少し離れる時など）は長めに待つ
+  const seen = presence(lm, { ...ATTRACT_DEFAULTS, ...ATTRACT_MODE });
+  const { state, progress, event, countdown } = attract.update({ present: seen.present, hold: Boolean(purchase?.active) }, now);
+  if (event === 'welcome') { playSfx("assemble-done", { volume: 0.5 }); handTips.welcome(now, 1.4); }   // WELCOME の後に指の案内
+  if (event === 'reset') { setStaffConfirm(false); doReset(); handTips.reset(); say("待機画面に戻りました。"); }
+  attractView.render(state, progress, now, lm, seen.reason, { side: seen.side, countdown });
+}
+
 /* ---------------- タッチレス操作（指先カーソル） #36 ---------------- */
 // 腕を上げて人差し指で指すとカーソルが出て、ボタンの上で約1秒止めると選ぶ。▲▼の帯の上ではストアの一覧をスクロール。
 // 選択画面：カーソル。体験中：ギミック（両手を上げて1秒でメニュー＝カーソルへ切替）。
@@ -1442,6 +1479,11 @@ const handCursor = createHandCursor({
 });
 function updateHandPointer(result, now) {
   if (!HAND_POINTER.enabled) { handMode = { cursor: false, gimmicks: true }; return; }
+  // 待機画面（誰もいない・スキャン中・またのお越しを）の間は手のカーソルを出さない
+  if (attractOn && attract.state !== 'active') {
+    handMode = { cursor: false, gimmicks: false }; handMenu.reset(); handPointing = false;
+    handPointer.reset(); handCursor.update(null, now); $("handMenu").hidden = true; return;
+  }
   const lm = result.landmarks?.[0] ?? null;
   const state = { phase: exp.phase, purchase: purchase?.phase ?? 'idle', menu: handMenu.active };
   if (exp.phase !== PHASES.ACTION) handMenu.reset();
@@ -1459,6 +1501,16 @@ function updateHandPointer(result, now) {
   const point = handPointer.update(lm, now);
   handPointing = Boolean(point);
   handCursor.update(point, now);
+}
+
+// 操作案内：体験（ACTION）が始まったらメニューの案内。待機画面・購入の画面の間は出さない
+let tipPhase = exp.phase;
+function updateHandTips(now) {
+  if (exp.phase === PHASES.ACTION && tipPhase !== PHASES.ACTION) handTips.action(now);
+  tipPhase = exp.phase;
+  const tip = handTips.update({ pointer: handPointing, menu: handMenu.active }, now);
+  const blocked = (attractOn && attract.state !== 'active') || Boolean(purchase?.active);
+  renderHandTip($("handTip"), blocked ? null : tip);
 }
 
 /* ---------------- カメラの状態に応じた処理（#20） ---------------- */
@@ -1526,8 +1578,22 @@ function setCamPanel(show, text = "") {
   $("camRetry").disabled = camState === "starting";
 }
 
+let camLostAt = null;   // カメラが切れた時刻（秒）。復旧したら null に戻す
 function onCameraChange({ state, reason, width, height }) {
   camState = state;
+  const nowSec = performance.now() / 1000;
+  if ((state === "lost" || state === "error") && camLostAt === null) camLostAt = nowSec;
+  if (state === "ready" && camLostAt !== null) {
+    // 長く切れていた時は、前の人の装備・顔の設定を次の人に引き継がないよう全て初期化する（RESET と同じ）
+    const lostSec = nowSec - camLostAt;
+    camLostAt = null;
+    if (shouldResetAfterCameraLoss(lostSec, ATTRACT_MODE)) {
+      setStaffConfirm(false); doReset(); handTips.reset();
+    }
+  }
+  // 待機画面：カメラが使えない間は隠し（カメラの案内を見せる）、使えるようになったら待機から始め直す
+  if (state !== "ready") attractView.render("active", 1, 0, null);
+  else if (attractOn) attract.reset(performance.now() / 1000);
   syncPhaseUI();
   $("capture").disabled = state !== "ready";
   if (state === "ready") {
@@ -1564,7 +1630,9 @@ function loop() {
     const now = t0 / 1000;
 
     processFrame(result, now);
+    updateAttract(result, now);
     updateHandPointer(result, now);
+    updateHandTips(now);
     processBodyFit(result);
     processHands(t0, now);
     if (face.ears || face.eyeMode !== "off" || maskSettings.enabled) processFace(faceLm.detectForVideo(video, t0), now); // 顔検出は必要な時のみ実行
