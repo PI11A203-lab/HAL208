@@ -117,9 +117,8 @@ test('カメラ復旧：長く切れていたら前の人の設定を初期化�
   assert.equal(shouldResetAfterCameraLoss(60), true);
 });
 
-test('カメラ復旧：購入中は holdLeaveSec まで待ち、時間が分からない時は初期化しない', () => {
-  assert.equal(shouldResetAfterCameraLoss(20, { hold: true }), false, 'QR を読み取る間は続ける');
-  assert.equal(shouldResetAfterCameraLoss(30, { hold: true }), true);
+test('カメラ復旧：設定の leaveSec を使い、時間が分からない時は初期化しない', () => {
   assert.equal(shouldResetAfterCameraLoss(5, { leaveSec: 4 }), true, '設定の時間を使う');
+  assert.equal(shouldResetAfterCameraLoss(3, { leaveSec: 4 }), false);
   for (const v of [NaN, undefined, null, -1, Infinity]) assert.equal(shouldResetAfterCameraLoss(v), false, String(v));
 });

@@ -1584,10 +1584,10 @@ function onCameraChange({ state, reason, width, height }) {
   const nowSec = performance.now() / 1000;
   if ((state === "lost" || state === "error") && camLostAt === null) camLostAt = nowSec;
   if (state === "ready" && camLostAt !== null) {
-    // 長く切れていた時は、前の人の装備・顔の設定・購入を次の人に引き継がないよう全て初期化する（RESET と同じ）
+    // 長く切れていた時は、前の人の装備・顔の設定を次の人に引き継がないよう全て初期化する（RESET と同じ）
     const lostSec = nowSec - camLostAt;
     camLostAt = null;
-    if (shouldResetAfterCameraLoss(lostSec, { ...ATTRACT_MODE, hold: Boolean(purchase?.active) })) {
+    if (shouldResetAfterCameraLoss(lostSec, ATTRACT_MODE)) {
       setStaffConfirm(false); doReset(); handTips.reset();
     }
   }
