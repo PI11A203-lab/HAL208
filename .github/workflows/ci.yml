@@ -51,5 +51,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: JavaScriptを検査
         run: npm run lint
+      - name: 秘密情報の混入を検査
+        run: npm run check:secrets
       - name: 自動テスト
         run: npm test

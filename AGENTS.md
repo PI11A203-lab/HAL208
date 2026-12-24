@@ -25,5 +25,6 @@
 - 不具合修正には必要な回帰テストを含める。CI失敗はJob・Step・ログから原因を特定する。
 - UI・カメラ変更は[CI_SETUP.md](CI_SETUP.md)の手動確認を行い、未確認箇所と理由を記載する。
 - シークレット、実環境の.env、ログ、node_modules、不要な生成物・個人情報をcommitしない。
+- commit・配信前に `npm run check:secrets` を実行する。APIキーは公開JS/JSON/HTMLやWranglerのvarsへ置かず、必要ならWorkerのSecretでサーバー側だけに保持する。検出した値をログ・GitHub本文へ出さず、実キーの漏えい確認時は発行元で失効・再発行する。
 - 完了報告は変更、実行コマンドと結果、未検証・残る問題、実際のIssue/PR/commitリンクを示す。
 - Notionの共同開発ルールは [docs/rules/](docs/rules/README.md) に移した。このrepo内の文書だけで作業でき、Notion接続は不要。元のNotionは保存し、更新依頼がある場合だけ変更する。

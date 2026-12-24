@@ -3,6 +3,13 @@ node_modules/
 .env
 .env.*
 !.env.example
+.dev.vars*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+service-account*.json
 coverage/
 test-results/
 .DS_Store
