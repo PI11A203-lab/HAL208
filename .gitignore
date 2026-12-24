@@ -13,3 +13,7 @@ Thumbs.db
 __pycache__/
 # 展示用起動ツールの実行記録・ログ（#21）
 .exhibition/
+
+# Cloudflare deployment output and local runtime state
+.cloudflare-dist/
+.wrangler/
