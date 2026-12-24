@@ -19,7 +19,7 @@ Productionは既存のmain版のままです。この作業でmainの最終マ�
 1. repoルートで`npm run lint`、`npm test`、`npm run build:cloudflare`。
 2. Wranglerは4.177.0、Node.jsは22.19以上を使う。PC全体のNode.jsを切り替えず、次の一時実行でも利用できる。
    `npx --yes --package=node@22 --package=wrangler@4.177.0 wrangler --version`
-3. Cloudflareにログイン済みでなければ、同じコマンドの末尾を`login --scopes account:read user:read workers:write`にして、公式の認可画面を本人が確認する。
+3. Cloudflareにログイン済みでなければ、同じコマンドの末尾を`login --scopes account:read user:read workers_scripts:write`にして、公式の認可画面を本人が確認する。
 4. プレビューだけを配信する：
    `npx --yes --package=node@22 --package=wrangler@4.177.0 wrangler preview --name develop-v2 --ignore-base-config --config wrangler.jsonc`
 5. 返されたHTTPS URLでカメラ・装備・撮影・購入・QRを確認する。スマホではWi-Fiに限らず同じ受取URLを開ける。
