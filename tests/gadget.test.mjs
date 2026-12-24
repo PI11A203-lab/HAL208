@@ -5,6 +5,7 @@ import {
   GADGET_KINDS, GESTURE_TO_GADGET, classifyHand, createChargeController, createGestureTrigger, createPunchDetector, createStableLabel,
   elbowAngle, fingerExtended, fingerState, indexUpness, isAimPose, isFist, isOpenHand, isPointing, shotDuration, shotPhase, thumbState,
 } from '../project-chrome/js/gadget-logic.js';
+import { armGesture, armGestureLabel } from '../project-chrome/js/arm-gesture.js';
 import { FLAME, GADGET } from '../project-chrome/js/config.js';
 
 // 手首(0,0)から上に伸びる手。extended：人差し指・中指・薬指・小指が伸びているか、thumb：親指を横に立てるか
@@ -251,4 +252,29 @@ test('追跡を失って reset した後は、離れていた時間を溜めに�
   c.update(5.1, { aiming: true });
   c.update(5.4, { aiming: true });
   assert.ok(c.charge < 0.5, '溜めは戻ってから数え直す');
+});
+
+test('体験用の腕はそれぞれ異なる一つの手の形だけを受け付ける', () => {
+  const samples = [hand([1, 0, 0, 1]), hand([1, 0, 0, 0]), hand([0, 0, 0, 0])];
+  const ids = ['mk1', 'neon', 'titan'];
+  ids.forEach((id, i) => {
+    assert.equal(armGestureLabel(id, classifyHand(samples[i])), armGesture(id).gesture);
+    samples.forEach((sample, j) => {
+      if (i !== j) assert.equal(armGestureLabel(id, classifyHand(sample)), null);
+    });
+    assert.equal(armGestureLabel(id, 'open'), null);
+    assert.equal(armGestureLabel(id, 'pistol'), null);
+    assert.equal(armGestureLabel(id, null), null);
+  });
+  const trigger = createGestureTrigger();
+  const label = armGestureLabel('mk1', classifyHand(samples[0]));
+  assert.equal(trigger.update(0, label), null);
+  assert.equal(GESTURE_TO_GADGET[trigger.update(0.21, label)], armGesture('mk1').effect);
+  assert.equal(trigger.update(0.4, label), null);
+  ids.forEach(id => {
+    const punch = createPunchDetector();
+    const allowed = armGestureLabel(id, classifyHand(samples[2])) === 'fist';
+    punch.update(0, 90, allowed);
+    assert.equal(punch.update(0.2, 170, allowed), id === 'titan');
+  });
 });

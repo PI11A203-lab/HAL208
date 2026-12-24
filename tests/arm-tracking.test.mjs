@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   isFiniteNumber, isFinitePoint, landmarkToPixel, pixelToScene,
   trackState, armAge, segment, shoulderWidth, clampZStep, gateZByVis, reprojectXY,
-  cross, normalize, handOrientation, TRACK_SEC, HOLD_SEC,
+  cross, normalize, handOrientation, createPointMotion, TRACK_SEC, HOLD_SEC,
 } from '../project-chrome/js/arm-tracking.js';
 
 test('isFiniteNumber はNaN・Infinity・非数を弾く', () => {
@@ -219,4 +219,103 @@ test('再取得：lost後に新しいlastSeenが来ればtrackingへ戻る', () 
   const idsAge = (seen, now) => trackState(armAge([11, 13, 15], { 11: seen, 13: seen, 15: seen }, now));
   assert.equal(idsAge(0, 1.0), 'lost');     // 1秒経過 → lost
   assert.equal(idsAge(1.0, 1.02), 'tracking'); // 再取得直後 → tracking
+});
+
+
+test('描画点は推論の間にも移動し、次の位置へ瞬間移動しない', () => {
+  const motion = createPointMotion();
+  motion.push({ x: 0, y: 0, z: 0 }, 0);
+  motion.push({ x: 20, y: 10, z: 5 }, 0.05);
+  const first = { ...motion.sample(0.05, 2) };
+  const between = { ...motion.sample(0.066, 2) };
+  assert.ok(first.x > 0 && first.x < 20);
+  assert.ok(between.x > first.x && between.x <= 22);
+  assert.ok(between.y > first.y);
+});
+
+test('描画の減衰は30・60・120fpsで同じ経過時間なら一致する', () => {
+  const positions = [30, 60, 120].map(fps => {
+    const motion = createPointMotion();
+    motion.push({ x: 0, y: 0, z: 0 }, 0);
+    motion.push({ x: 20, y: 10, z: 5 }, 0.01);
+    for (let frame = 1; frame <= fps / 10; frame++) motion.sample(frame / fps);
+    return { ...motion.sample(0.1) };
+  });
+  for (const p of positions) assert.ok(Math.abs(p.x - positions[0].x) < 1e-9);
+});
+
+test('先読み距離を制限し、追跡が途切れたら最後の点へ収束する', () => {
+  const motion = createPointMotion();
+  motion.push({ x: 0, y: 0, z: 0 }, 0);
+  motion.push({ x: 1000, y: 0, z: 0 }, 0.02);
+  for (let i = 2; i <= 20; i++) {
+    const p = motion.sample(i / 100, 3);
+    assert.ok(p.x <= 1003);
+  }
+  assert.ok(Math.abs(motion.sample(0.3, 3).x - 1000) < 0.01);
+});
+
+test('再検出と時計の巻戻しでは古い位置から滑らず、新しい点に合わせる', () => {
+  const motion = createPointMotion();
+  motion.push({ x: 1, y: 2, z: 3 }, 1);
+  motion.push({ x: 80, y: 90, z: 100 }, 1.4);
+  assert.deepEqual(motion.sample(1.4, 3), { x: 80, y: 90, z: 100 });
+  motion.push({ x: 5, y: 6, z: 7 }, 0);
+  assert.deepEqual(motion.sample(0, 3), { x: 5, y: 6, z: 7 });
+  motion.push({ x: NaN, y: 0, z: 0 }, 0.1);
+  assert.deepEqual(motion.sample(0.1, 3), { x: 5, y: 6, z: 7 });
+  assert.equal(motion.sample(NaN), null);
+});
+
+
+const { torsoSurface, torsoIndices } = await import('../project-chrome/js/body-occlusion.js');
+function torsoPoints() {
+  return Object.fromEntries([[11, 100, 100], [12, 300, 100], [23, 120, 400], [24, 280, 400]]
+    .map(([id, x, y]) => [id, { p: { x, y, z: 0 }, vis: 0.9, lastSeen: 1 }]));
+}
+test('胴体深度面は輪郭の内側に収まり、中央が手前へ膨らむ', () => {
+  const surface = torsoSurface(torsoPoints(), 1, 640);
+  assert.equal(surface.length, 25);
+  assert.ok(surface.every(p => p.x > 100 && p.x < 300 && p.y > 100 && p.y <= 400));
+  assert.ok(surface[2].z < surface[0].z);
+  const indices = torsoIndices();
+  assert.equal(indices.length, 96);
+  assert.ok(indices.every(i => i >= 0 && i < surface.length));
+});
+test('古い・低信頼・欠落・退化した胴体では腕を隠さない', () => {
+  assert.equal(torsoSurface(torsoPoints(), 1.3, 640), null);
+  assert.equal(torsoSurface(torsoPoints(), 0.5, 640), null);
+  const low = torsoPoints(); low[23].vis = 0.5;
+  assert.equal(torsoSurface(low, 1, 640), null);
+  delete low[23]; assert.equal(torsoSurface(low, 1, 640), null);
+  const thin = torsoPoints(); thin[12].p.x = 105;
+  assert.equal(torsoSurface(thin, 1, 640), null);
+});
+
+
+const { createHandRecovery } = await import('../project-chrome/js/hand-recovery.js');
+test('見失った指は手首と一緒に移動し、徐々に待機姿勢へ戻る（能力は発火しない）', () => {
+  const recovery = createHandRecovery();
+  const points = Array.from({ length: 21 }, (_, i) => [i * 0.1, 105 + i, 0]);
+  points[0] = [0, 100, 0];
+  const tracked = recovery.update(points, [0, 0, 0], [0, 100, 0], 1, 1);
+  assert.equal(tracked.tracked, true);
+  const held = recovery.update(null, [30, 0, 0], [30, 100, 0], 1.28, 1);
+  assert.equal(held.tracked, false);
+  assert.deepEqual(held.points[0], [30, 100, 0]);
+  assert.ok(held.points.flat().every(Number.isFinite));
+  let rest;
+  for (let t = 1.30; t < 2; t += 0.02) rest = recovery.update(null, [30, 0, 0], [30, 100, 0], t, 1);
+  assert.ok(rest.points[12][1] > held.points[12][1], '曲げた指がなめらかに伸びる');
+  recovery.reset();
+  assert.equal(recovery.update(null, [0, 0, 0], [0, 100, 0], 2, 1), null);
+});
+test('手の再認識は直前の表示から補間し、異常な座標は表示しない', () => {
+  const recovery = createHandRecovery();
+  const a = Array.from({ length: 21 }, (_, i) => [i, 100 + i, 0]);
+  recovery.update(a, [0, 0, 0], [0, 100, 0], 1, 1);
+  const b = a.map(p => [p[0] + 40, p[1], p[2]]);
+  const returned = recovery.update(b, [0, 0, 0], [0, 100, 0], 1.016, 1.016);
+  assert.ok(returned.points[8][0] > a[8][0] && returned.points[8][0] < b[8][0]);
+  assert.equal(recovery.update(a, [NaN, 0, 0], [0, 100, 0], 2, 2), null);
 });

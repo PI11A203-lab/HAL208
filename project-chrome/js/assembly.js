@@ -8,7 +8,7 @@ export const ASSEMBLY_STAGES = [
   { key: 'fingers', label: 'FINGER SERVOS ×15', joint: 'knuckles' },
 ];
 // gap：次の部品が飛び始めるまでの秒数、dur：1つの部品が飛んできてはまるまでの秒数、hold：完了表示を残す秒数
-export const ASSEMBLY_TIMING = { gap: 0.32, dur: 0.45, hold: 1.4 };
+export const ASSEMBLY_TIMING = { gap: 0.08, dur: 0.3, hold: 0.25 };
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 // 少し行き過ぎてから戻る（はまる手ごたえ）

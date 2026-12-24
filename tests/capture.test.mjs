@@ -102,3 +102,31 @@ test('click失敗でもaを片付ける', () => {
   assert.throws(() => downloadBlob({}, 'a.png', { doc, urlApi, schedule: (fn) => fn() }));
   assert.deepEqual(log, ['remove', 'revoke']);
 });
+
+
+const { createPhotoEffectHold } = await import('../project-chrome/js/photo-effect.js');
+test('撮影中に実際に発動した能力だけを短く保持し、次の撮影や通常体験へ持ち越さない', () => {
+  const hold = createPhotoEffectHold();
+  hold.remember('left', { phase: 0.8 }, 1);
+  assert.equal(hold.get('left', 1), null);
+  hold.setEnabled(true);
+  const value = { phase: { impact: 0.9 } };
+  hold.remember('left', value, 2, 0.9, 'shot-1');
+  value.phase.impact = 0;
+  hold.remember('left', { phase: { impact: 0.5 } }, 2.1, 0.5, 'shot-1');
+  assert.equal(hold.get('left', 2.5).phase.impact, 0.9, '効果のピークを保持し、元オブジェクトの変更にも影響されない');
+  assert.equal(hold.get('right', 2.5), null, '左右は独立');
+  assert.equal(hold.get('left', 3.2), null, '保持を延長し続けない');
+  hold.remember('left', true, 4);
+  hold.setEnabled(false); hold.setEnabled(true);
+  assert.equal(hold.get('left', 4.1), null);
+});
+test('見失った腕・新しい発動・時計巻戻しでは古い撮影効果を使わない', () => {
+  const hold = createPhotoEffectHold(); hold.setEnabled(true);
+  hold.remember('shot', { start: 1 }, 1, 1, 1);
+  hold.remember('shot', { start: 2 }, 1.1, 0.5, 2);
+  assert.equal(hold.get('shot', 1.2).start, 2);
+  hold.clear('shot'); assert.equal(hold.get('shot', 1.2), null);
+  hold.remember('shot', true, 2);
+  assert.equal(hold.get('shot', 1), null);
+});

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { findMissingParts, segmentPose } from './arm-model.js';
 import { createFlame } from './flame.js';
-import { createCable, createEnergyNet, createFlash, createPlasmaOrb, createShockwave, createSparks } from './fx.js';
+import { createCable, createEnergyWake, createEnergyNet, createFlash, createPlasmaOrb, createShockwave, createSparks } from './fx.js';
 
 export const GADGET_NODES = ['LauncherBase', 'LauncherHatch', 'LauncherBarrel', 'HookHead', 'NetPod'];
 const HATCH_OPEN = THREE.MathUtils.degToRad(70);
@@ -61,17 +61,19 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
   const flash = createFlash();                                     // 発射の閃光
   const impactFlash = createFlash();                               // 命中の閃光
   const ring = createShockwave();                                  // 衝撃波
-  const sparks = createSparks(90);
+  const sparks = createSparks(140);
+  const echoes = Array.from({ length: 2 }, () => createShockwave());
+  const wake = createEnergyWake();
   const cableMat = new THREE.MeshStandardMaterial({ color: 0x3a3f46, metalness: 1, roughness: 0.35, side: THREE.DoubleSide });
   const cable = createCable(cableMat);
   const net = createEnergyNet();
-  const exhaust = createFlame({ variant: 'blue', light: false, embers: 24, smoke: 8 }); // ロケットフィストの噴射
+  const exhaust = createFlame({ variant: 'blue', light: false, embers: 48, smoke: 10, dramatic: true }); // ロケットフィストの噴射
   const lamp = new THREE.PointLight(0x00e5ff, 0, 1, 0);           // 溜め・閃光・弾で腕を照らす光
-  const fxMats = [orb, charge, flash, impactFlash, ring, net, ...trail].map((m) => m.material);
+  const fxMats = [orb, charge, flash, impactFlash, ring, net, ...echoes, ...trail].map((m) => m.material);
 
   const root = new THREE.Group();
   root.name = 'GadgetView';
-  root.add(mount, hook, pod, orb, ...trail, charge, flash, impactFlash, ring, sparks.object, cable.object, net, exhaust.object, lamp);
+  root.add(mount, hook, pod, orb, ...trail, charge, flash, impactFlash, ring, ...echoes, wake.object, sparks.object, cable.object, net, exhaust.object, lamp);
   root.visible = false;
 
   const basis = new THREE.Matrix4(), q = new THREE.Quaternion();
@@ -105,6 +107,7 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
     update(s, dt) {
       time += dt;
       const { config, kind, shot } = s;
+      wake.object.visible = false;
       const th = s.thickness;
       const pose = segmentPose(s.elbow, s.wrist, { baseLength: 1, baseRadius: 1 }, 1);
       const len = pose.scale[1];
@@ -147,7 +150,7 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
           current.fired = true;
           flashT = 0; flashAt.copy(muzzle); flashScale = th * (4 + 4 * power);
           flash.material.uniforms.seed.value = Math.random() * 6.28;
-          sparks.burst(muzzle.toArray(), shot.dir, glowColor, isFist ? 10 : 14, th * 14, 0.9);
+          sparks.burst(muzzle.toArray(), shot.dir, glowColor, isFist ? 32 : 24, th * 18, 1.1);
           if (isFist) { ringT = 0; ringAt.copy(muzzle); ringScale = th * 7; }
           shake += 0.25 + 0.5 * power;
           onEvent('fire', kind, power);
@@ -159,8 +162,8 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
           hitScale = th * (kind === 'hook' ? 3 : 5 + 4 * power);
           impactFlash.material.uniforms.seed.value = Math.random() * 6.28;
           sparks.burst(hitAt.toArray(), dir.clone().negate().toArray(), HIT_COLOR[kind] ?? glowColor,
-            kind === 'hook' ? 26 : 34, th * (kind === 'hook' ? 12 : 18), 1.6);
-          if (kind === 'plasma' || kind === 'fist') { ringT = 0; ringAt.copy(hitAt); ringScale = th * (8 + 6 * power); }
+            kind === 'hook' ? 26 : 64, th * (kind === 'hook' ? 12 : 24), 1.6);
+          if (kind === 'plasma' || kind === 'fist' || kind === 'net') { ringT = 0; ringAt.copy(hitAt); ringScale = th * (8 + 6 * power); }
           shake += kind === 'hook' || kind === 'net' ? 0.25 : 0.4 + 0.5 * power;
           onEvent('hit', kind, power);
         }
@@ -173,7 +176,8 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
             cable.object.visible = true;
             cable.set(muzzle, tip, th * 0.08, 0.15 * (1 - phase.travel) + 0.05, 0.2 * (1 - phase.travel), time);
             exhaustAt = tip.clone().addScaledVector(dir, -th * 0.6).toArray();
-            lampAt = tip; lampLevel += 2.5;
+            lampAt = tip; lampLevel += 4;
+            wake.update(muzzle, tip, th * 0.75, glowColor, 0.85 * (1 - phase.fade), time);
           }
         } else {
           tip.copy(origin).addScaledVector(dir, shot.range * phase.travel);
@@ -202,11 +206,15 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
               cable.object.visible = true;
               cable.set(muzzle, tip, th * 0.06, phase.impact > 0 ? 0.08 + 0.25 * phase.fade : 0.03, phase.impact > 0 ? 0 : 0.35 * (1 - phase.travel), time);
             }
+            if (!isHook && flying && phase.impact < 0.05) {
+              showQuad(orb, tip, th * 2.2, 0.7);
+              wake.update(origin, tip, th * 0.45, glowColor, 0.6, time);
+            }
             if (!isHook && phase.impact > 0.01) {
               const n = ease(phase.impact);
-              showQuad(net, target, th * config.netRadius * 2 * Math.max(0.05, n), 1 - phase.fade, 6);
+              showQuad(net, target, th * config.netRadius * 2.7 * Math.max(0.05, n), 1 - phase.fade, 6);
               net.material.uniforms.open.value = n;
-              net.rotation.z = n * 0.5;
+              net.rotation.z = n * 0.5 + time * 0.08;
               lampAt = target; lampLevel += 2 * (1 - phase.fade);
             }
           }
@@ -218,10 +226,17 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
       showQuad(impactFlash, hitAt, hitT < 0.22 ? hitScale * (0.7 + 0.5 * hitT / 0.22) : 0, 1 - hitT / 0.22, 12);
       showQuad(ring, ringAt, ringT < 0.45 ? ringScale * (0.4 + 0.8 * ringT / 0.45) : 0, 1 - ringT / 0.45, 8);
       if (ring.visible) ring.material.uniforms.progress.value = ringT / 0.45;
+      echoes.forEach((echo, i) => {
+        const t = (ringT - (i + 1) * 0.09) / 0.6;
+        showQuad(echo, ringAt, t >= 0 && t < 1 ? ringScale * (0.3 + t * (1.2 + i * 0.2)) : 0,
+          Math.max(0, (1 - t) * 0.45), 7 - i);
+        echo.material.uniforms.progress.value = Math.max(0, Math.min(1, t));
+        echo.scale.y *= 0.72 + i * 0.12;
+      });
       if (flashT < 0.14) { lampAt = flashAt; lampLevel += 12 * (1 - flashT / 0.14); }
       if (hitT < 0.22) lampLevel += 6 * (1 - hitT / 0.22);
       sparks.update(dt, th * 25);
-      exhaust.update(dt, exhaustAt, th * 0.6, dir.clone().negate().toArray());
+      exhaust.update(dt, exhaustAt, th * 0.85, dir.clone().negate().toArray());
       // 腕を照らす光
       lamp.position.copy(lampAt);
       lamp.position.z += th * 3;
@@ -245,8 +260,8 @@ export function createGadgetView(template, { onEvent = () => {} } = {}) {
       root.removeFromParent();
       materials.forEach((m) => m.dispose());
       fxMats.forEach((m) => m.dispose());
-      for (const o of [orb, charge, flash, impactFlash, ring, net, ...trail]) o.geometry.dispose();
-      cableMat.dispose(); cable.dispose(); sparks.dispose(); exhaust.dispose(); lamp.dispose();
+      for (const o of [orb, charge, flash, impactFlash, ring, net, ...echoes, ...trail]) o.geometry.dispose();
+      cableMat.dispose(); cable.dispose(); sparks.dispose(); wake.dispose(); exhaust.dispose(); lamp.dispose();
     },
   };
 }

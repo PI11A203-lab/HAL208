@@ -31,3 +31,11 @@ test('統合ブランチの逆向きPR・不正な作業名・不明なbaseを�
     assert.ok(validateBranch(input).length);
   }
 });
+
+
+test('develop.v2にも作業PRを許可し、mainへの経路やブランチ名の制約は維持する', () => {
+  assert.deepEqual(validateBranch(pr('develop.v2', 'feat/gesture-camera-shop')), []);
+  assert.ok(validateBranch(pr('develop.v2', 'main')).length);
+  assert.ok(validateBranch(pr('develop.v2', 'personal')).length);
+  assert.ok(validateBranch(pr('main', 'develop.v2')).length);
+});

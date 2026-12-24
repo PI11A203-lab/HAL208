@@ -71,12 +71,22 @@
 #chargebox{display:none;position:absolute;left:50%;bottom:64px;transform:translateX(-50%);width:260px;padding:8px 12px;background:rgba(8,20,28,.8);border:1px solid #00e5ff;border-radius:6px;font-size:11px;letter-spacing:2px;color:#4dd0e1}
 #chargebox b{float:right;color:#e6faff}
 #chargebox .bar{margin-top:6px}
-#gesturebox{display:none;position:absolute;left:16px;bottom:64px;width:250px;padding:8px 10px;background:rgba(8,20,28,.8);border:1px solid #16363f;border-radius:6px;font-size:11px;color:#9fc3cc}
-#gesturebox b{display:block;margin-bottom:4px;font-size:10px;letter-spacing:2px;color:#4dd0e1}
-#gesturebox div{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:4px;transition:background .15s,color .15s}
-#gesturebox span{width:18px;text-align:center}
-#gesturebox em{margin-left:auto;font-style:normal;font-size:10px;letter-spacing:1px;color:#00e5ff}
-#gesturebox div.on{background:rgba(0,229,255,.18);color:#e6faff}
+#gesturebox{display:none;position:absolute;left:20px;bottom:76px;width:min(350px,calc(100% - 40px));padding:14px 16px;background:linear-gradient(135deg,#102734ed,#07131ff2);border:1px solid #6bafcb70;border-left:2px solid #a9e5fc;box-shadow:0 12px 40px #0005;backdrop-filter:blur(14px);color:#d4eaf3}
+#gesturebox b{display:flex;justify-content:space-between;gap:12px;margin-bottom:12px;font:9px var(--technical,monospace);letter-spacing:2px;color:#8fcce2}
+#gesturebox b small{font:inherit;letter-spacing:1px;color:#d9f5ff}
+#gesturebox [data-gs]{display:flex;align-items:center;gap:15px;padding:8px 0;transition:background .15s}
+#gesturebox [data-gs][hidden]{display:none}
+#gesturebox .gesture-graphic{flex:0 0 86px;width:86px;height:86px;background:radial-gradient(ellipse,#27617b42,transparent 70%)}
+#gesturebox img{display:block;width:100%;height:100%}
+#gesturebox .gesture-copy{display:flex;flex-direction:column;gap:7px;min-width:0}
+#gesturebox em{font:11px var(--technical,monospace);font-style:normal;letter-spacing:2px;color:#a7e7ff}
+#gesturebox strong{font-size:13px;font-weight:500;line-height:1.5}
+#gesturebox .gesture-copy small{font-size:10px;line-height:1.6;color:#9cb8c7}
+#gesturebox [data-gs].on .gesture-graphic{filter:drop-shadow(0 0 8px #6cdbff90)}
+#gesturebox [data-gs].on em{color:#fff;text-shadow:0 0 12px #7bdfff}
+#gesturebox .gesture-menu-note{margin:12px 0 0;padding-top:10px;border-top:1px solid #6bafcb30;font-size:10px;line-height:1.5;color:#89a9bc}
+@media(max-height:650px){#gesturebox{bottom:65px;padding:10px 12px;width:310px}#gesturebox .gesture-graphic{flex-basis:64px;width:64px;height:64px}#gesturebox .gesture-menu-note{margin-top:6px;padding-top:6px}}
+
 #assemblybox{display:none;position:absolute;left:50%;top:16px;transform:translateX(-50%);width:300px;padding:10px 12px;background:rgba(8,20,28,.82);border:1px solid #00e5ff;border-radius:6px;font-size:11px;letter-spacing:1.5px;color:#9fc3cc}
 #assemblybox b{display:block;margin-bottom:6px;color:#4dd0e1;letter-spacing:2px}
 #assemblybox div{display:flex;align-items:center;gap:6px;padding:2px 0;animation:asmIn .18s ease-out}
@@ -111,6 +121,34 @@ body.phase-action #stage { width: 100%; max-width: calc((100vh - 100px) * 16 / 9
 /* ---- 撮影ボタン（#11）：選択中・体験中のどちらでも映像の右下に表示 ---- */
 #capture { background: rgba(8,20,28,.85); border: 1px solid #0e4a58; color: #cfe8ee; }
 #capture:disabled { opacity: .5; cursor: wait; }
+
+/* カメラ案内パネル（#20）。hidden の時は必ず隠す */
+[hidden] { display: none !important; }
+
+#camPanel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 100;
+  width: min(560px, 90vw);
+  padding: 20px 24px;
+  background: rgba(10, 14, 18, 0.92);
+  border: 1px solid #00e5ff;
+  color: #e6faff;
+  text-align: center;
+  line-height: 1.7;
+}
+#camPanel #camMsg { margin: 0 0 14px; }
+#camPanel #camRetry {
+  padding: 8px 20px;
+  background: #00e5ff;
+  color: #05080a;
+  border: none;
+  cursor: pointer;
+  font-weight: bold;
+}
+#camPanel #camRetry:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ---- 仮想購入（#22）：映像の上に重ねる。撮影する画像（video・canvas）には入らない ---- */
 #buy { background: linear-gradient(90deg, #ffb300, #ffd54f); color: #2a1a00; border: 0; }

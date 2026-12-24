@@ -119,6 +119,20 @@ export const FLAME = { holdSec: 0.3, size: 1.1 };
 // 炎の連番画像（流体シミュレーションで作成。assets/fx/README.md）。cols×rows コマ、fps：再生速度、base：画像の下から炎の付け根までの割合
 export const FIRE_FLIPBOOK = { url: "./assets/fx/fire-flipbook.jpg", cols: 8, rows: 8, fps: 30, base: 0.12 };
 
+// タッチレス操作（#36）：腕を上げて人差し指で指すとカーソルが出て、ボタンの上で止めると選ぶ。
+// box は肩幅を 1 とした操作範囲（指す側の肩が中心）。その他の値の意味は hand-pointer.js の HAND_POINTER_DEFAULTS
+export const HAND_POINTER = {
+  enabled: true,
+  dwellSec: 1.0,
+  cooldownSec: 0.6,
+  minCutoff: 1.0,
+  beta: 4,
+  box: { halfWidth: 1.1, top: 1.5, bottom: 0.3, outward: 0.15 },
+  menuHoldSec: 1.0,    // 体験中：両手をこの時間上げるとメニュー（カーソル）とギミックを切り替える
+  menuIdleSec: 6,      // メニュー中にカーソルをこの時間使わなければギミックへ戻る
+  scrollSpeed: 520,    // ▲▼の帯の上でのスクロールの速さ（px／秒）
+};
+
 // 効果音（assets/sfx/。make-sfx.py で合成したオリジナル）。volume：全体の音量、gain：音ごとの音量の補正
 export const SFX = {
   dir: "./assets/sfx/",
@@ -134,3 +148,19 @@ export const SFX = {
   },
   gain: { "assemble-whir": 0.35, "charge-loop": 0.6, "flame-loop": 1.4, "net-open": 1.3, "thrust-loop": 0.8 },
 };
+
+// 素材の種類（金属 / マット）
+export const MATERIAL_PRESETS = {
+  metal: { label: "メタル", metalness: 0.9, roughness: 0.25 },
+  matte: { label: "マット", metalness: 0.1, roughness: 0.85 },
+};
+
+// 展示用の固定プリセット（designId は上の DESIGNS に存在するものだけ）
+export const DEMO_PRESETS = [
+  { id: "demo-chrome", label: "クロームシルバー", designId: "mk1",
+    appearance: { shellColor: "#aab2ba", jointColor: "#1a1e24", emissionColor: "#00e5ff", metalness: 0.9, roughness: 0.25, glow: 1.2 } },
+  { id: "demo-night", label: "ナイトマット", designId: "neon",
+    appearance: { shellColor: "#0b0f13", jointColor: "#05080a", emissionColor: "#00e5ff", metalness: 0.1, roughness: 0.85, glow: 3.2 } },
+  { id: "demo-amber", label: "アンバーインダストリアル", designId: "titan",
+    appearance: { shellColor: "#3a3d42", jointColor: "#18191c", emissionColor: "#ffb300", metalness: 0.8, roughness: 0.4, glow: 1.6 } },
+];

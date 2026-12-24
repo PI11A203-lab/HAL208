@@ -159,6 +159,7 @@ test('画面：撮影中に取り消すと、後から届いた写真は表示�
   let deliver;
   const { flow, els, setNow } = makeFlow({ requestShot: () => new Promise((r) => { deliver = r; }) });
   flow.buy(); els.pStart.onclick(); setNow(3); flow.tick(); await settle();
+  assert.equal(els.pCountNum.textContent, '0', '撮影中も絵文字を使わない');
   flow.cancel();
   deliver('LATE'); await settle();
   assert.equal(flow.phase, PURCHASE.IDLE);

@@ -6,6 +6,48 @@
 export const TRACK_SEC = 0.1;  // これ未満の経過で tracking
 export const HOLD_SEC = 0.6;   // これ未満の経過で holding、以降 lost
 
+// 推論点とは別の描画点。短い先読みで推論間をつなぎ、時間基準の減衰で
+// 階段状の移動を抑える。追跡消失中は外挿を続けず、再検出時は即座に合わせる。
+export function createPointMotion() {
+  let target = null, drawn = null, velocity = { x: 0, y: 0, z: 0 };
+  let sampledAt = -Infinity, renderedAt = null;
+  const axes = ['x', 'y', 'z'];
+  return {
+    push(point, now) {
+      if (!isFinitePoint(point) || !Number.isFinite(now)) return;
+      const dt = now - sampledAt;
+      if (!target || dt <= 0 || dt > 0.3) {
+        drawn = { ...point };
+        velocity = { x: 0, y: 0, z: 0 };
+        renderedAt = now;
+      } else {
+        for (const axis of axes) velocity[axis] = (point[axis] - target[axis]) / dt;
+      }
+      target = { x: point.x, y: point.y, z: point.z };
+      sampledAt = now;
+    },
+    sample(now, maxLead = 0) {
+      if (!target || !Number.isFinite(now)) return null;
+      const dt = renderedAt === null ? 0 : now - renderedAt;
+      if (dt < 0 || dt > 0.3) {
+        Object.assign(drawn, target);
+        velocity = { x: 0, y: 0, z: 0 };
+      }
+      renderedAt = now;
+      const age = Math.max(0, now - sampledAt);
+      // 最大25ms・呼び出し側が渡す距離まで。100msで先読みを止める。
+      const leadTime = Math.min(age, 0.025) * Math.max(0, 1 - age / 0.1);
+      const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+      const lead = speed > 0 ? Math.min(leadTime, Math.max(0, maxLead) / speed) : 0;
+      const alpha = 1 - Math.exp(-Math.max(0, dt) / 0.018);
+      for (const axis of axes) {
+        drawn[axis] += (target[axis] + velocity[axis] * lead - drawn[axis]) * alpha;
+      }
+      return drawn;
+    },
+  };
+}
+
 // 値が有限な数値か（NaN・Infinity・非数を弾く）。
 export function isFiniteNumber(v) {
   return typeof v === "number" && Number.isFinite(v);

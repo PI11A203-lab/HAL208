@@ -1,11 +1,15 @@
 import * as THREE from "three";
-import { renderArmCards } from './collection.js';
+import { renderArmCards, cameraShop } from './collection.js';
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { loadGLB, loadArmTemplate, createArmView } from "./arms.js";
 import { createRequestTracker, handTip, handBackNormal, assignHands } from "./arm-model.js";
+import { createPhotoEffectHold } from './photo-effect.js';
+const photoEffects = createPhotoEffectHold();
+import { createHandRecovery } from './hand-recovery.js';
+import { torsoSurface, torsoIndices } from './body-occlusion.js';
 import { measureWidth, createSmoother } from "./body-fit.js";
 import { createGadgetView } from "./gadget.js";
-import { createFlame, configureFx } from "./flame.js";
+import { createFlame, configureFx, GLOW_LAYER } from "./flame.js";
 import { createBloom } from "./bloom.js";
 import { createVideoEnvironment, matchLighting } from "./env.js";
 import { ASSEMBLY_STAGES, ASSEMBLY_TIMING, assemblyDuration, lockedBetween } from "./assembly.js";
@@ -14,11 +18,12 @@ import { playSfx, setLoop, setSfxMuted, setSfxVolume, sfxMuted, stopAllLoops, un
 import { createChargeController, createGestureTrigger, createPunchDetector, shotPhase, shotDuration, isAimPose, elbowAngle,
          classifyHand, createStableLabel, isFist, isOpenHand, GESTURE_TO_GADGET } from "./gadget-logic.js";
 import { earShape } from "./face.js";
-import { trackState, armAge, shoulderWidth, isFinitePoint, clampZStep, gateZByVis, reprojectXY, handOrientation, HOLD_SEC } from "./arm-tracking.js";
+import { trackState, armAge, shoulderWidth, isFinitePoint, clampZStep, gateZByVis, reprojectXY, handOrientation, createPointMotion, HOLD_SEC } from "./arm-tracking.js";
 import { createEarController } from './ear-state.js';
 import { loadEarAsset } from './ear-model.js';
 import { loadMaskAsset } from './mask-model.js';
 import { fitMask } from './mask-fit.js';
+import { armGesture, armGestureLabel } from './arm-gesture.js';
 import { createLoadoutMenu } from './loadout-menu.js';
 import { MASK_MODELS, MASK_DEFAULTS } from './config.js?v=33-develop-merge';
 import { createHairTracker } from './hair-tracking.js';
@@ -32,6 +37,10 @@ const skelCanvas = document.getElementById("skel");
 const skelCtx = skelCanvas.getContext("2d");
 const info = document.getElementById("info");
 const loadoutMenu = createLoadoutMenu(document);
+import { createParticipantGuard, createParticipantHands } from './participant-guard.js';
+const participantGuard = createParticipantGuard();
+const participantHands = createParticipantHands();
+let participantPose = null, participantAt = -Infinity;
 
 /* ---------------- 設定 ---------------- */
 // 初期設定は config.js から読み込みます。
@@ -45,6 +54,7 @@ import { OneEuro } from './tracking.js';
 import { createExperience, reduceExperience, armDisplayMode, EVENTS, PHASES } from './experience.js?v=2';
 // 装着音の入口（#15）。腕のギミックの効果音（sfx.js）と名前が重ならないよう別名で読む
 import { unlockAudio as unlockEquipSound, playEquip } from './sound.js';
+import { createCameraInput } from './camera-input.js';
 
 
 /* ---------------- モデルとカメラ ---------------- */
@@ -60,7 +70,7 @@ try {
       delegate: "GPU",
     },
     runningMode: "VIDEO",
-    numPoses: 1,
+    numPoses: 3,
     outputSegmentationMasks: true, // 人物の切り抜き：腕の実際の太さを測るために使う
   });
   // 顔モデル：猫耳と目のエフェクト用
@@ -76,24 +86,13 @@ try {
   info.textContent = "モデルを読み込めませんでした: " + e.message;
   throw e;
 }
-
-try {
-  info.textContent = "カメラの許可を待っています...";
-  video.srcObject = await navigator.mediaDevices.getUserMedia({
-    video: { width: 1280, height: 720 }, audio: false });
-  await video.play();
-} catch (e) {
-  info.textContent = "カメラにアクセスできませんでした: " + e.message;
-  throw e;
-}
-
-const W = video.videoWidth, H = video.videoHeight;
-const hairTracker = createHairTracker(vision);
-skelCanvas.width = W; skelCanvas.height = H;
 info.textContent = "";
-document.getElementById("camdot").className = "on";
-document.getElementById("cam").textContent = "ONLINE"; document.getElementById("cam").className = "ok";
-document.getElementById("camres").textContent = `WEBCAM (${W}×${H})`;
+
+/* ---------------- カメラ（#20） ---------------- */
+// 映像サイズは最初は仮の値。カメラが使えた時に applyVideoSize で実際の値へ合わせる（W/H を固定のまま復帰しない）
+let W = 1280, H = 720, camState = "idle";
+const hairTracker = createHairTracker(vision);
+const cam = createCameraInput({ mediaDevices: navigator.mediaDevices, video, onChange: onCameraChange });
 
 /* ---------------- three.jsシーン ---------------- */
 // 正射影カメラ：1単位＝動画の1ピクセル、y軸は上向き（そのため y = H - y_ピクセル）
@@ -134,9 +133,12 @@ const camBaseX = camera.position.x, camBaseY = camera.position.y;
 const bloom = createBloom(renderer, W, H);              // 炎・弾のにじみ（Effects quality が HIGH の時）
 
 /* ---------------- ロボットアームモデル ---------------- */
-const metalMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, metalness: 0.4, roughness: 0.38 });
-const jointMat = new THREE.MeshStandardMaterial({ color: 0x15181c, metalness: 1.0, roughness: 0.2 });
-const neonMat  = new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x00e5ff, emissiveIntensity: 1.6 });
+// 腕専用マテリアル（shell / joint / emission の3スロット）。猫耳とは共有しない。
+// 左右の腕は同じ3つのmaterialを共有する（色変更が左右に同時に反映される）。
+// 色・質感は applyAppearanceToMaterials() が appState.applied から更新する（materialは作り直さない）。
+const armShellMat    = new THREE.MeshStandardMaterial({ color: 0x2b2f36, metalness: 0.4, roughness: 0.38 });
+const armJointMat    = new THREE.MeshStandardMaterial({ color: 0x15181c, metalness: 1.0, roughness: 0.2 });
+const armEmissionMat = new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x00e5ff, emissiveIntensity: 1.6 });
 
 // 円柱：先端（+Y側）をやや細くし、腕の先に向かって細くなる形にする
 const cylGeo = new THREE.CylinderGeometry(0.8, 1, 1, 32);
@@ -147,13 +149,13 @@ const torusGeo = new THREE.TorusGeometry(1, 0.08, 12, 48);
 function makeArm(name, ids, handIds) {
   const g = new THREE.Group();
   const m = {
-    shoulder: new THREE.Mesh(sphereGeo, jointMat),
-    upper: new THREE.Mesh(cylGeo, metalMat),
-    elbow: new THREE.Mesh(sphereGeo, jointMat),
-    fore: new THREE.Mesh(cylGeo, metalMat),
-    hand: new THREE.Mesh(boxGeo, metalMat),
-    ring1: new THREE.Mesh(torusGeo, neonMat),
-    ring2: new THREE.Mesh(torusGeo, neonMat),
+    shoulder: new THREE.Mesh(sphereGeo, armJointMat),
+    upper: new THREE.Mesh(cylGeo, armShellMat),
+    elbow: new THREE.Mesh(sphereGeo, armJointMat),
+    fore: new THREE.Mesh(cylGeo, armShellMat),
+    hand: new THREE.Mesh(boxGeo, armShellMat),
+    ring1: new THREE.Mesh(torusGeo, armEmissionMat),
+    ring2: new THREE.Mesh(torusGeo, armEmissionMat),
   };
   Object.values(m).forEach(mesh => g.add(mesh));
   g.visible = false;
@@ -184,6 +186,7 @@ scene.add(assemblyFx.sparks.object, ...assemblyFx.flashes);
 
 function startAssembly() {
   armModel.assembly = { start: null, prev: -0.001 };
+  armModel.views?.forEach((v, i) => v.setAssembly(0, [(ARMS[i].ids[0] === 12 ? -1 : 1) * W * 0.35, H * 0.15, 100]));
   const box = $("assemblybox");
   box.innerHTML = `<b>ASSEMBLING // ${design.name}</b>`;
   box.style.display = "none";
@@ -212,7 +215,7 @@ function updateAssembly(now) {
   });
   assemblyFx.sparks.update(frameDt, bodyScale * 4);
   if (!a || armModel.status !== "ready") return;
-  const visible = ARMS.filter(arm => arm.state !== "lost" && armDisplayMode(exp) === 'action');
+  const visible = ARMS.filter(arm => arm.state !== "lost" && (exp.phase === PHASES.EQUIPPING || armDisplayMode(exp) === 'action'));
   if (a.start === null) {
     if (!visible.length) { armModel.views.forEach(v => v.setAssembly(0)); return; }   // 人が映るまで待つ
     a.start = now;
@@ -246,7 +249,7 @@ function updateAssembly(now) {
 
 async function useArmModel(id, { animate = true } = {}) {
   if (armModel.id === id && armModel.status === "ready") {   // 同じモデルは読み直さず外観だけ更新
-    armModel.views.forEach(v => v.applyAppearance(design));
+    armModel.views.forEach(v => v.applyAppearance(armLook()));
     if (animate) startAssembly();
     else { armModel.assembly = null; armModel.views.forEach(v => v.setAssembly(null)); }
     say(design.name + " を適用しました。");
@@ -264,7 +267,7 @@ async function useArmModel(id, { animate = true } = {}) {
     // MediaPipe の 11-13-15 は本人の左腕。右腕として作ったモデルは左腕で左右反転する
     const views = ARMS.map(arm => createArmView(template, model, { mirror: Boolean(model.mirrorLeft) && arm.ids[0] === 11 }));
     armModel.views?.forEach(v => v.dispose());
-    views.forEach(v => { v.applyAppearance(design); scene.add(v.root); });
+    views.forEach(v => { v.applyAppearance(armLook()); scene.add(v.root); });
     armModel.views = views; armModel.model = model; armModel.status = "ready";
     // 部品は腕の外側・上から飛んでくる（MediaPipe の 12＝本人の右肩は映像の左側）
     if (animate) {
@@ -289,11 +292,12 @@ async function useArmModel(id, { animate = true } = {}) {
 /* ---------------- 関節の追跡点 ---------------- */
 // 11-16=肩/肘/手首。17-20=手の向き用（小指/人差し指付け根の左右、handOrientation で使用）。
 const JOINTS = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+const BODY_JOINTS = [...JOINTS, 23, 24];
 const joints = {};
 function resetJoints() {
-  for (const id of JOINTS) {
+  for (const id of BODY_JOINTS) {
     joints[id] = { fx: new OneEuro(), fy: new OneEuro(), fz: new OneEuro(),
-                   p: new THREE.Vector3(), raw: new THREE.Vector2(), lastSeen: -Infinity, vis: 0 };
+                   motion: createPointMotion(), p: new THREE.Vector3(), raw: new THREE.Vector2(), lastSeen: -Infinity, vis: 0 };
   }
 }
 resetJoints();
@@ -330,8 +334,9 @@ function processBodyFit(result) {
 // 指に分かれたGLB腕を表示している間だけ、手の21点を検出して指の節を動かす
 let handLm = null, handLmLoading = false;
 for (const arm of ARMS) {
-  arm.hand = { pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })), lastSeen: -Infinity,
-               f: Array.from({ length: 21 }, () => [new OneEuro(), new OneEuro(), new OneEuro()]) };
+  arm.hand = { recovery: createHandRecovery(), pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })), lastSeen: -Infinity,
+               f: Array.from({ length: 21 }, () => [new OneEuro(), new OneEuro(), new OneEuro()]),
+               motion: Array.from({ length: 21 }, () => createPointMotion()) };
 }
 
 async function ensureHandLandmarker() {
@@ -347,17 +352,21 @@ async function ensureHandLandmarker() {
       numHands: 2,
     });
   } catch (e) {
-    console.warn("手の追跡モデルを読み込めませんでした。指は固定の形で表示します。", e);
+    console.warn("手の追跡モデルを読み込めませんでした。マウスか指先カーソルで操作できます。腕の指は固定の形で表示します。", e);
   } finally {
     handLmLoading = false;
   }
 }
 
 function processHands(t0, now) {
-  if (!handLm || !armModel.views?.some(v => v.hasFingers) || !armsShown()) return;
+  const fingers = armModel.views?.some(v => v.hasFingers) && armsShown();
+  if (!handLm || (!fingers && !visitorGestureScope())) return { hands: [], labels: [] };
   const res = handLm.detectForVideo(video, t0);
-  const hands = res.landmarks ?? [];
-  if (!hands.length) return;
+  const detection = participantHands.update(res.landmarks ?? [],
+    (res.handedness ?? []).map(list => list[0]?.categoryName ?? null),
+    participantPose, now - participantAt, now, W / H);
+  const { hands } = detection;
+  if (!hands.length || !fingers) return detection;
   const pick = assignHands(hands.map(l => ({ x: l[0].x * W, y: l[0].y * H })),
                            ARMS.map(a => joints[a.ids[2]].p), bodyScale * 0.6);
   const minCutoff = 3.0 * Math.pow(0.1, settings.smooth);
@@ -365,32 +374,37 @@ function processHands(t0, now) {
     if (pick[i] < 0) return;
     const h = arm.hand, reset = now - h.lastSeen > 0.3;
     hands[pick[i]].forEach((q, k) => {
+      if (!isFinitePoint(q)) return;
       const f = h.f[k];
       if (reset) f.forEach(x => x.reset());
       h.pts[k].x = f[0].filter(q.x * W, now, minCutoff, BETA);
       h.pts[k].y = f[1].filter(q.y * H, now, minCutoff, BETA);
       h.pts[k].z = f[2].filter(q.z * W, now, minCutoff, BETA);
+      h.motion[k].push(h.pts[k], now);
     });
     h.lastSeen = now;
   });
+  return detection;
 }
 
 // 手の21点をシーン座標にし、手首を腕の手首に合わせる
-function handPose(arm, wrist, now) {
+function handPose(arm, elbow, wrist, now) {
   const h = arm.hand;
-  if (now - h.lastSeen > 0.25) return null;
-  const pts = h.pts.map(p => [p.x, H - p.y, -p.z * settings.depth]);
-  const d = [0, 1, 2].map(i => wrist[i] - pts[0][i]);
-  pts.forEach(p => { p[0] += d[0]; p[1] += d[1]; p[2] += d[2]; });
-  const palm = Math.hypot(...[0, 1, 2].map(i => pts[5][i] - pts[17][i]));
-  return { points: pts, back: handBackNormal(pts, arm.ids[0] === 12), radius: palm * 0.62 * BODY_FIT.cover };
+  const smoothed = h.motion.map(motion => motion.sample(now, bodyScale * 0.04));
+  const pts = smoothed.some(p => !p) ? null : smoothed.map(p => [p.x, H - p.y, -p.z * settings.depth]);
+  if (pts) {
+    const d = [0, 1, 2].map(i => wrist[i] - pts[0][i]);
+    pts.forEach(p => { p[0] += d[0]; p[1] += d[1]; p[2] += d[2]; });
+  }
+  const recovered = h.recovery.update(pts, elbow, wrist, now, h.lastSeen, arm.ids[0] === 12);
+  return recovered ? { ...recovered, back: handBackNormal(recovered.points, arm.ids[0] === 12), radius: recovered.radius * BODY_FIT.cover } : null;
 }
 
 function processFrame(result, now) {
   const lm = result.landmarks[0];
   if (!lm) return;
   const minCutoff = 3.0 * Math.pow(0.1, settings.smooth); // 0 → 3Hz（平滑化が弱い）、1 → 0.3Hz（平滑化が強い）
-  for (const id of JOINTS) {
+  for (const id of BODY_JOINTS) {
     const q = lm[id], j = joints[id];
     // 欠落点は visibility を参照する前に弾く（q が無いと q.visibility で TypeError になるため）。
     // lastSeen を更新せず最後の位置を保持する（契約：異常点で跳ばさない）。
@@ -410,6 +424,7 @@ function processFrame(result, now) {
     const zGated = gateZByVis(j.p.z, zFiltered, j.vis, ARM_TUNING.zVisFreeze);
     const z = clampZStep(j.p.z, zGated, bodyScale * ARM_TUNING.zMaxStepRatio);
     j.p.set(x, y, z);
+    j.motion.push(j.p, now);
     j.raw.set(q.x * W, q.y * H);
     j.lastSeen = now;
   }
@@ -436,6 +451,32 @@ const conv = p => {
   return new THREE.Vector3(r.x, r.y, zScene);
 };
 
+// RGBを塗らず深度だけを書き、胴体より後ろの装備を映像の後ろへ隠す。
+const torsoGeometry = new THREE.BufferGeometry();
+torsoGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(25 * 3), 3));
+torsoGeometry.setIndex(torsoIndices());
+const torsoDepth = new THREE.Mesh(torsoGeometry, new THREE.MeshBasicMaterial({
+  colorWrite: false, depthWrite: true, side: THREE.DoubleSide,
+}));
+torsoDepth.renderOrder = -100;
+torsoDepth.frustumCulled = false;
+torsoDepth.visible = false;
+torsoDepth.layers.enable(GLOW_LAYER);
+scene.add(torsoDepth);
+function updateBodyOcclusion(now) {
+  const points = {};
+  for (const id of [11, 12, 23, 24]) {
+    const j = joints[id];
+    points[id] = { ...j, p: j.motion.sample(now, bodyScale * 0.06) ?? j.p };
+  }
+  const surface = armsShown() ? torsoSurface(points, now, W) : null;
+  torsoDepth.visible = Boolean(surface);
+  if (!surface) return;
+  const attr = torsoGeometry.getAttribute('position');
+  surface.forEach((p, i) => { const v = conv(p); attr.setXYZ(i, v.x, v.y, v.z); });
+  attr.needsUpdate = true;
+}
+
 function setCyl(mesh, a, b, r) {
   const d = new THREE.Vector3().subVectors(b, a);
   const len = Math.max(d.length(), 1e-3);
@@ -455,8 +496,8 @@ const gadget = { kind: "off", views: null, requests: createRequestTracker(),
                  triggers: ARMS.map(() => createGestureTrigger({ hold: 0.2 })), punches: ARMS.map(() => createPunchDetector()),
                  labels: ARMS.map(() => null) };
 // 待機中に表示する装置の形（AUTO の時は射出装置）
-const idleKind = () => (gadget.kind === "auto" ? "plasma" : gadget.kind);
-const flames = ARMS.map(() => { const f = createFlame(); scene.add(f.object); return f; });
+const idleKind = () => (gadget.kind === "auto" ? (armGesture(selected).effect === "flame" ? "plasma" : armGesture(selected).effect) : gadget.kind);
+const flames = ARMS.map(() => { const f = createFlame({ dramatic: true, embers: 72, smoke: 12 }); scene.add(f.object); return f; });
 const pointing = ARMS.map(() => ({ since: null }));
 let frameDt = 1 / 30;
 const ease01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
@@ -464,6 +505,8 @@ const ease01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3
 // 1本の腕のギミックの状態（溜め・発射中の弾・ジェスチャー判定・指先の火）を初期状態に戻す。
 // 追跡を失った時と RESET の時に呼び、溜めた時間や弾が後から復活しないようにする
 function resetArmGadget(i) {
+  photoEffects.clear(`shot-${i}`);
+  photoEffects.clear(`flame-${i}`);
   gadget.ctrls[i].reset();
   gadget.shots[i] = null;
   gadget.triggers[i].reset();
@@ -499,7 +542,7 @@ async function setGadgetKind(kind) {
     const template = await loadArmTemplate(GADGET.url);
     if (!gadget.requests.isCurrent(request)) return;
     gadget.views = ARMS.map(() => createGadgetView(template, { onEvent: gadgetSound }));
-    gadget.views.forEach(v => { v.applyAppearance(design); scene.add(v.root); });
+    gadget.views.forEach(v => { v.applyAppearance(armLook()); scene.add(v.root); });
   } catch (e) {
     if (!gadget.requests.isCurrent(request)) return;
     console.warn("ギミックのモデルを読み込めませんでした。", e);
@@ -527,6 +570,7 @@ function startShot(i, power, opened, now, dir, kind = idleKind()) {
   const arm = ARMS[i];
   const origin = kind === "fist" ? conv(joints[arm.ids[2]].p).toArray() : view.muzzle;
   const range = gadget.foreLen[i] * GADGET.range * (0.7 + 0.6 * power);
+  photoEffects.clear(`shot-${i}`);
   gadget.shots[i] = { start: now, kind, power, opened, origin, dir, range };
   gadget.ctrls[i].busy(now + shotDuration(kind, power, opened));
 }
@@ -546,29 +590,25 @@ function updateHandLabel(i, pts) {
   return currentLabel[i];
 }
 
-function autoGestures(i, pts, angle, aiming, now) {
-  const label = currentLabel[i];
+function autoGestures(i, pts, angle, now) {
+  const label = pts ? armGestureLabel(selected, currentLabel[i]) : null;
   gadget.labels[i] = label;
   const dir = gadget.curDir[i];
-  // ロケットパンチ：拳を握って肘を勢いよく伸ばす（手が見えない時は腕の動きだけで判定）
-  if (gadget.punches[i].update(now, angle, !pts || label === "fist")) startShot(i, 1, false, now, dir, "fist");
-  // NET・HOOK：手の形を少し保つと発射
+  // TITANのみ：手を追跡した拳と肘の伸展を組み合わせる。
+  if (gadget.punches[i].update(now, angle, label === "fist")) startShot(i, 1, false, now, dir, "fist");
+  // MK-Iのみ：人差し指＋小指を少し保つとNETを発射。
   const g = gadget.triggers[i].update(now, label);
   if (g && GESTURE_TO_GADGET[g]) startShot(i, 1, false, now, dir, GESTURE_TO_GADGET[g]);
-  // PLASMA：腕を上げて手を開くと溜め始め、拳を握る（または腕を下ろす）と発射。
-  // 溜めている間は、手の形が一瞬あいまいになっても（null）発射しない
-  if (!aiming) return false;
-  if (!pts) return true;
-  if (gadget.ctrls[i].mode === "charging") return label === "open" || label === null;
-  return label === "open";
+  // NEON EDGEのFLAMEはupdateFlameで処理。AUTOでは別の溜め動作を開始しない。
+  return false;
 }
 
 // s：{ el, wr（シーン座標の THREE.Vector3）, thickness, hand（handPose の結果か null） }。戻り値：手をずらす量
 function updateGadget(arm, s, now) {
   const i = ARMS.indexOf(arm), view = gadget.views?.[i];
   // 追跡を失った時は、この腕の溜め・弾・判定を取り消す（画面外にいた時間が溜めに加わらないように）
-  if (!s || armDisplayMode(exp) !== 'action') resetArmGadget(i);
-  if (armDisplayMode(exp) !== 'action' || !view || gadget.kind === "off" || !s || armModel.assembly) { view?.setVisible(false); return null; }
+  if (!s || !gimmicksOn()) resetArmGadget(i);
+  if (!gimmicksOn() || !view || gadget.kind === "off" || !s || armModel.assembly) { view?.setVisible(false); return null; }
   view.setVisible(true);
   const ctrl = gadget.ctrls[i];
   const d = new THREE.Vector3().subVectors(s.wr, s.el);
@@ -577,10 +617,10 @@ function updateGadget(arm, s, now) {
   const [ps, pe, pw] = arm.ids.map(id => joints[id].p);
   const aiming = isAimPose(ps, pe, pw);
   if (aiming) gadget.aimDir[i] = gadget.curDir[i];
-  const pts = s.hand?.points;
+  const pts = s.hand?.tracked ? s.hand.points : null;
   let ev;
   if (gadget.kind === "auto") {
-    const charging = autoGestures(i, pts, elbowAngle(ps, pe, pw), aiming, now);
+    const charging = autoGestures(i, pts, elbowAngle(ps, pe, pw), now);
     ev = ctrl.update(now, { aiming: charging });
   } else {
     ev = ctrl.update(now, { aiming, fist: pts ? isFist(pts) : false, open: pts ? isOpenHand(pts) : false, tracked: Boolean(pts) });
@@ -591,9 +631,16 @@ function updateGadget(arm, s, now) {
     phase = shotPhase(now - shot.start, shot.kind, shot.power, { opened: shot.opened });
     if (!phase.active) { gadget.shots[i] = shot = null; phase = null; }
   }
+  if (shot && phase?.active && ['net', 'fist'].includes(shot.kind)) {
+    const score = shot.kind === 'net' ? phase.impact * (1 - phase.fade)
+      : phase.flying ? 1 - Math.abs(phase.travel - 0.6) : 0;
+    photoEffects.remember(`shot-${i}`, { ...shot, phase }, now, score, shot.start);
+  }
+  const held = photoEffects.get(`shot-${i}`, now);
+  const visualShot = held ?? (shot ? { ...shot, phase } : null);
   const offset = view.update({ elbow: s.el.toArray(), wrist: s.wr.toArray(), thickness: s.thickness, config: GADGET,
-                       kind: shot?.kind ?? idleKind(), open: ease01(ctrl.held / 0.3), charge: ctrl.charge,
-                       shot: shot ? { ...shot, phase } : null }, frameDt);
+                       kind: visualShot?.kind ?? idleKind(), open: ease01(ctrl.held / 0.3), charge: ctrl.charge,
+                       shot: visualShot }, frameDt);
   shakeAmp = Math.min(1, shakeAmp + view.takeShake());
   return offset;
 }
@@ -611,9 +658,12 @@ function applyShake(dt) {
 // 人差し指だけを立てると、指先に火がつく（手を追跡している時のみ）
 function updateFlame(arm, hand, now) {
   const i = ARMS.indexOf(arm), st = pointing[i];
-  const on = armDisplayMode(exp) === 'action' && Boolean(hand) && currentLabel[i] === "point";
+  const on = gimmicksOn() && Boolean(hand?.tracked) && armGestureLabel(selected, currentLabel[i]) === "point";
   if (on) { if (st.since === null) st.since = now; } else st.since = null;
-  const lit = on && now - st.since >= FLAME.holdSec;
+  const active = on && now - st.since >= FLAME.holdSec;
+  if (active) photoEffects.remember(`flame-${i}`, true, now);
+  if (!hand?.tracked) photoEffects.clear(`flame-${i}`);
+  const lit = active || (gimmicksOn() && Boolean(hand?.tracked) && photoEffects.get(`flame-${i}`, now) === true);
   if (lit && !st.lit) playSfx("flame-ignite", { volume: 0.8 });   // 火が点いた瞬間
   st.lit = lit;
   let at = null;
@@ -648,10 +698,14 @@ function updateChargeHud() {
   $("chargeval").textContent = c >= 1 ? "MAX" : Math.round(c * 100) + "%";
   // 操作ガイド：AUTO の時だけ表示し、いま認識している手の形を光らせる
   const guide = $("gesturebox");
-  guide.style.display = gadget.kind === "auto" && armDisplayMode(exp) === 'action' ? "block" : "none";
-  const seen = new Set(gadget.labels.filter(Boolean));
-  if (gadget.ctrls.some(x => x.mode === "charging")) seen.add("open");
-  guide.querySelectorAll("[data-gs]").forEach(el => el.classList.toggle("on", seen.has(el.dataset.gs)));
+  guide.style.display = gadget.kind === "auto" && gimmicksOn() ? "block" : "none";
+  const control = armGesture(selected);
+  $("gestureArmName").textContent = control.name;
+  const seen = new Set(currentLabel.map(label => armGestureLabel(selected, label)).filter(Boolean));
+  guide.querySelectorAll("[data-gs]").forEach(el => {
+    el.hidden = el.dataset.gs !== control.gesture;
+    el.classList.toggle("on", seen.has(el.dataset.gs));
+  });
 }
 
 function updateArm(arm, now) {
@@ -664,9 +718,9 @@ function updateArm(arm, now) {
   const view = armModel.views?.[ARMS.indexOf(arm)];      // GLBが使える時はGLB、それ以外は簡易形状
   arm.g.visible = show && !view;
   view?.setVisible(show);
-  if (!show) { updateHandLabel(ARMS.indexOf(arm), null); updateGadget(arm, null, now); updateFlame(arm, null, now); return; }
+  if (!show) { arm.hand.recovery.reset(); updateHandLabel(ARMS.indexOf(arm), null); updateGadget(arm, null, now); updateFlame(arm, null, now); return; }
 
-  const [sh, el, wr] = js.map(j => conv(j.p));
+  const [sh, el, wr] = js.map(j => conv(j.motion.sample(now, bodyScale * 0.06) ?? j.p));
   // 非有限座標なら描画をスキップ（契約：異常点でモデルを跳ばさない）。
   if (!isFinitePoint(sh) || !isFinitePoint(el) || !isFinitePoint(wr)) return;
   const m = arm.m;
@@ -677,8 +731,8 @@ function updateArm(arm, now) {
   const foreR = arm.fit.fore.value !== null ? arm.fit.fore.value / 2 * BODY_FIT.cover * k : guess * 0.85;
   const base = upperR;
 
-  const hand = view?.hasFingers ? handPose(arm, wr.toArray(), now) : null;
-  updateHandLabel(ARMS.indexOf(arm), hand?.points ?? null);
+  const hand = view?.hasFingers ? handPose(arm, el.toArray(), wr.toArray(), now) : null;
+  updateHandLabel(ARMS.indexOf(arm), hand?.tracked ? hand.points : null);
   const handOffset = updateGadget(arm, { el, wr, thickness: foreR, hand }, now);
   updateFlame(arm, hand, now);
 
@@ -706,7 +760,8 @@ function updateArm(arm, now) {
   const [idxJ, pinJ] = arm.handIds.map(i => joints[i]);
   const handVisOk = (now - idxJ.lastSeen < HOLD_SEC) && (now - pinJ.lastSeen < HOLD_SEC) &&
                     idxJ.vis >= VIS_MIN && pinJ.vis >= VIS_MIN;
-  const ho = handVisOk ? handOrientation(wr, conv(idxJ.p), conv(pinJ.p)) : null; // 手首・指はシーン座標へ
+  const ho = handVisOk ? handOrientation(wr, conv(idxJ.motion.sample(now, bodyScale * 0.06) ?? idxJ.p),
+    conv(pinJ.motion.sample(now, bodyScale * 0.06) ?? pinJ.p)) : null; // 手首・指はシーン座標へ
   if (ho) {
     // forward=手の指す向き、normal=手の甲の法線（ロール）。両者から正規直交基底を作り、手をひねりまで追従させる。
     const fwd = new THREE.Vector3(ho.forward.x, ho.forward.y, ho.forward.z);
@@ -761,9 +816,11 @@ const fp = {}; // 平滑化した顔の点（ピクセル空間）
 for (const id of FIDS) fp[id] = { f: [new OneEuro(), new OneEuro(), new OneEuro()], p: new THREE.Vector3() };
 
 /* --- 3D猫耳：外殻（面取り付きの金属プレート）＋内側の発光パネル＋根元のカラー＋発光ライン --- */
+// 猫耳専用マテリアル。腕のマテリアルとは共有しない（腕の外観変更が猫耳に影響しないようにするため）。
 const earMat = new THREE.MeshStandardMaterial({ color: 0x1b1f25, metalness: 0.9, roughness: 0.3 });
 const earInMat = new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x00e5ff, emissiveIntensity: 1.4 });
-const earJointMat = jointMat.clone(), earNeonMat = neonMat.clone();
+const earCollarMat = new THREE.MeshStandardMaterial({ color: 0x15181c, metalness: 1.0, roughness: 0.2 });
+const earSeamMat = new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x00e5ff, emissiveIntensity: 1.6 });
 const outerGeo = new THREE.ExtrudeGeometry(earShape(1), { depth: 0.16, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 3, curveSegments: 14 });
 outerGeo.translate(0, 0, -0.13);   // 厚みの中心を z=0 に合わせる
 const innerGeo = new THREE.ExtrudeGeometry(earShape(0.6), { depth: 0.04, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2, curveSegments: 14 });
@@ -771,7 +828,7 @@ innerGeo.translate(0, 0.09, 0.07); // 外殻の前面からわずかに突き出
 const ears = [0, 1].map(() => {
   const g = new THREE.Group();
   const p = { g, shell: new THREE.Mesh(outerGeo, earMat), inner: new THREE.Mesh(innerGeo, earInMat),
-              collar: new THREE.Mesh(cylGeo, earJointMat), seam: new THREE.Mesh(boxGeo, earNeonMat) };
+              collar: new THREE.Mesh(cylGeo, earCollarMat), seam: new THREE.Mesh(boxGeo, earSeamMat) };
   g.add(p.shell, p.inner, p.collar, p.seam); g.visible = false; scene.add(g);
   return p;
 });
@@ -998,23 +1055,103 @@ function updateFace(now) {
 
 /* ---------------- デザインとUI ---------------- */
 const $ = id => document.getElementById(id);
-import { DESIGNS, DEFAULTS, ARM_TUNING, ARM_MODELS, BODY_FIT, GADGET, FLAME, EAR_MODELS } from './config.js?v=33-develop-merge';
+import { DESIGNS, DEFAULTS, ARM_TUNING, ARM_MODELS, BODY_FIT, GADGET, FLAME, EAR_MODELS, MATERIAL_PRESETS, DEMO_PRESETS, HAND_POINTER } from './config.js?v=33-develop-merge';
+import {
+  APPEARANCE_KEYS, createAppearanceState, selectPreset, editDraft,
+  applyDraft, switchDesign, resetAppearance,
+} from './appearance.js';
 
+// 外観の状態は appState ひとつ。画面の表示は renderAppearance() がここから描き直す。
+//   appState.draft   : 編集中の値（APPLYするまで腕に反映しない）
+//   appState.applied : 腕に反映済みの値
+let appState = createAppearanceState(DESIGNS, DEMO_PRESETS, "mk1");
 let selected = "mk1", design = DESIGNS.mk1;
 let exp = createExperience(); // カード選択で試着、APPLYで装着演出とアクションを開始
 let purchase = null;          // 仮想購入の画面（#22）。下の「仮想購入」で作る
-function armsShown() { return armDisplayMode(exp) !== 'none'; }
+function armsShown() { return armDisplayMode(exp) !== 'none' || exp.phase === PHASES.EQUIPPING; }
 
-function applyDesign(d) {
-  metalMat.color.setHex(d.metal); metalMat.roughness = d.rough;
-  jointMat.color.setHex(d.joint);
-  neonMat.color.setHex(d.neon); neonMat.emissive.setHex(d.neon); neonMat.emissiveIntensity = d.glow;
-  design = d;
+// GLBの腕・ギミックに渡す外観。デザインの値に、いま腕に見せている外観を重ねて返す。
+// armAppearance：試着中はそのデザインの既定値、APPLY後は装着した値。
+// 読込が遅れて完了した時も、その時点で見せるべき外観になる。
+let armAppearance = appState.applied;
+const hexNum = s => parseInt(s.slice(1), 16);
+function armLook() {
+  const a = armAppearance;
+  // その装備の既定の外観と比べ、画面で「変えた項目」だけを上書きする。
+  // 変えていない項目は、デザイン（サテン仕上げ・NEONの赤色LEDなど）の見た目のままにする。
+  const id = Object.keys(DESIGNS).find(k => DESIGNS[k] === design);
+  const base = switchDesign(appState, id).draft;
+  const look = { ...design };
+  if (a.shellColor !== base.shellColor) look.metal = hexNum(a.shellColor);
+  if (a.jointColor !== base.jointColor) look.joint = hexNum(a.jointColor);
+  if (a.emissionColor !== base.emissionColor) { look.neon = hexNum(a.emissionColor); look.ledLinear = null; }   // 赤色LED指定より画面の色を優先
+  if (a.roughness !== base.roughness) look.rough = a.roughness;
+  if (a.metalness !== base.metalness) look.metalness = a.metalness;
+  if (a.glow !== base.glow) look.glow = a.glow;
+  return look;
 }
+
+// カードで試着する時に呼ぶ。デザインを切り替え、編集値(draft)をそのデザインの既定値にし、
+// 試着中の見た目として腕のマテリアルへ反映する。装着中の外観(applied)はAPPLYするまで変えない。
+function applyDesign(d) {
+  design = d;
+  const id = Object.keys(DESIGNS).find(k => DESIGNS[k] === d);
+  const sw = switchDesign(appState, id);
+  appState = { ...appState, draft: sw.draft, presetId: null, basePresetId: null, pendingDesignId: id, errors: [] };
+  applyAppearanceToMaterials(sw.draft);
+  armAppearance = sw.draft;
+  renderAppearance();
+}
+
+// 腕用マテリアルだけを更新する（猫耳のマテリアルには触れない。materialは作り直さず既存instanceを更新）
+function applyAppearanceToMaterials(a) {
+  armShellMat.color.set(a.shellColor);
+  armShellMat.metalness = a.metalness;
+  armShellMat.roughness = a.roughness;
+  armJointMat.color.set(a.jointColor);
+  armEmissionMat.color.set(a.emissionColor);
+  armEmissionMat.emissive.set(a.emissionColor);
+  armEmissionMat.emissiveIntensity = a.glow;
+}
+applyAppearanceToMaterials(appState.applied);
+
 function renderCards() {
   renderArmCards(selected);
 }
 function say(t) { info.textContent = t; setTimeout(() => { if (info.textContent === t) info.textContent = ""; }, 3000); }
+
+// プリセット・素材ボタンは最初に1回だけ作る（選択表示の切替は renderAppearance が行う）
+$("presets").innerHTML = DEMO_PRESETS.map(p => `<button data-p="${p.id}">${p.label}</button>`).join("");
+$("materials").innerHTML = Object.entries(MATERIAL_PRESETS).map(([k, m]) => `<button data-mat="${k}">${m.label}</button>`).join("");
+
+// appState から、画面（カード・プリセット・素材・色・スライダー・状態表示）をまとめて更新する
+function renderAppearance() {
+  const next = appState.pendingDesignId ?? appState.designId;
+  if (next !== selected) { selected = next; renderCards(); }
+  const d = appState.draft;
+  $("armShell").value = d.shellColor;
+  $("armJoint").value = d.jointColor;
+  $("armEmission").value = d.emissionColor;
+  $("armMetal").value = d.metalness; $("armMetalV").textContent = d.metalness.toFixed(2);
+  $("armRough").value = d.roughness; $("armRoughV").textContent = d.roughness.toFixed(2);
+  $("armGlow").value = d.glow;       $("armGlowV").textContent = d.glow.toFixed(1);
+  document.querySelectorAll("#presets button").forEach(b => b.classList.toggle("sel", b.dataset.p === appState.presetId));
+  document.querySelectorAll("#materials button").forEach(b => {
+    const m = MATERIAL_PRESETS[b.dataset.mat];
+    b.classList.toggle("sel", d.metalness === m.metalness && d.roughness === m.roughness);
+  });
+  const preset = DEMO_PRESETS.find(p => p.id === appState.presetId);
+  $("presetState").textContent = "プリセット：" + (appState.presetId === "custom" ? "カスタム" : preset ? preset.label : "未選択");
+  const dirty = (appState.pendingDesignId !== undefined && appState.pendingDesignId !== appState.designId)
+    || APPEARANCE_KEYS.some(k => appState.draft[k] !== appState.applied[k]);
+  const worn = exp.phase === PHASES.ACTION || exp.phase === PHASES.EQUIPPING;
+  $("applyState").textContent = dirty ? "編集中：APPLYで腕に反映されます"
+        : worn ? "装着中の外観と一致しています" : "外観は設定済み：APPLYで装着します";
+}
+
+function edit(patch) { appState = editDraft(appState, patch); renderAppearance(); }
+
+// デザインカードを選ぶ：試着表示にする（外観の処理は applyDesign の中）
 $("cards").onclick = e => {
   const card = e.target.closest('.card');
   if (!card || card.disabled || exp.phase !== PHASES.SELECT) return;
@@ -1028,6 +1165,24 @@ $("cards").onclick = e => {
   else clearArmModel();
   renderCards();
 };
+$("presets").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  appState = selectPreset(appState, b.dataset.p);
+  if (appState.errors.length) say("プリセットを適用できませんでした。");
+  renderAppearance();
+};
+$("materials").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const m = MATERIAL_PRESETS[b.dataset.mat];
+  edit({ metalness: m.metalness, roughness: m.roughness });
+};
+$("armShell").oninput = e => edit({ shellColor: e.target.value });
+$("armJoint").oninput = e => edit({ jointColor: e.target.value });
+$("armEmission").oninput = e => edit({ emissionColor: e.target.value });
+$("armMetal").oninput = e => edit({ metalness: +e.target.value });
+$("armRough").oninput = e => edit({ roughness: +e.target.value });
+$("armGlow").oninput = e => edit({ glow: +e.target.value });
+
 document.querySelectorAll(".tab.locked").forEach(t => t.onclick = () => say(t.dataset.n + " モジュールは次のステップで追加予定です。"));
 const EQUIP_MS = 1000;
 let equipTimer = null;
@@ -1038,24 +1193,36 @@ function cancelEquip() {
 function syncPhaseUI() {
   const action = exp.phase === PHASES.ACTION;
   document.body.classList.toggle("phase-action", action);
+  $("installFx").hidden = exp.phase !== PHASES.EQUIPPING;
+  $("installModules").textContent = [design.name, face.eyeMode !== 'off' ? 'OPTICS' : '',
+    maskSettings.enabled ? MASK_MODELS[maskSettings.model].name : '', face.ears ? 'HEAD UNIT' : ''].filter(Boolean).join(' / ');
+  $("installFx").classList.toggle('has-face', maskSettings.enabled || face.ears || face.eyeMode !== 'off');
   $("back").hidden = !action;
   $("help").hidden = !action;
   if (!action) $("guide").hidden = true;
   $("reset").hidden = action;
-  $("apply").disabled = exp.phase === PHASES.EQUIPPING;
+  $("apply").disabled = exp.phase === PHASES.EQUIPPING || camState !== "ready";
+  renderAppearance(); // 装着状態の表示も appState と exp から描き直す
   if (!action && purchase?.active) purchase.cancel();        // 体験中以外では購入を続けない（#22）
   $("buy").hidden = !action || !!purchase?.active;
+  cameraShop?.setState(exp.phase, camState === "ready");
 }
 $("apply").onclick = () => {
+  if (camState !== "ready") { say("カメラの準備ができてから装着してください。"); return; }
   if (exp.phase === PHASES.EQUIPPING) return; // 装着中の連打は無視
   purchase?.cancel();                         // 購入の途中なら取り消す（#22）
   if (exp.phase === PHASES.ACTION) exp = reduceExperience(exp, { type: EVENTS.BACK }); // 体験中の再装着は一度選択へ戻す
-  exp = reduceExperience(exp, { type: EVENTS.SELECT, id: selected });
+  // 編集値(draft)を装備へ反映する（腕のマテリアルは作り直さず更新）
+  appState = applyDraft(appState);
+  applyAppearanceToMaterials(appState.applied);
+  armAppearance = appState.applied;
+  selected = appState.designId;
+  design = DESIGNS[appState.designId];
+  exp = reduceExperience(exp, { type: EVENTS.SELECT, id: appState.designId });
   exp = reduceExperience(exp, { type: EVENTS.APPLY, now: performance.now() });
   unlockEquipSound();
   playEquip();
-  applyDesign(DESIGNS[selected]);
-  gadget.views?.forEach(v => v.applyAppearance(design));
+  gadget.views?.forEach(v => v.applyAppearance(armLook()));
   if (design.model) useArmModel(design.model);                // GLBモデルがある装備（ACTION になると装着演出が始まる）
   else clearArmModel();
   const id = exp.requestId;
@@ -1120,8 +1287,13 @@ function doReset() {
   purchase?.reset(); // 購入の途中なら取り消し、写真も捨てる（#22）
   exp = reduceExperience(exp, { type: EVENTS.RESET }); // 体験状態の初期化（experience.js）
   $("showSkel").checked = false; $("smooth").value = 0.5; $("depth").value = 0.5; $("thick").value = 1;
+  appState = resetAppearance(appState);              // 外観の状態をmk1の既定へ
+  applyAppearanceToMaterials(appState.applied);      // 腕のマテリアルも既定へ（古い色を残さない）
+  armAppearance = appState.applied;
+  design = DESIGNS[appState.designId];
+  gadget.views?.forEach(v => v.applyAppearance(armLook()));   // ギミックの色もmk1の既定へ（RESETで残さない）
   selected = "mk1"; renderCards(); resetJoints();
-  ARMS.forEach(a => { a.fit.upper.reset(); a.fit.fore.reset(); a.hand.lastSeen = -Infinity; });
+  ARMS.forEach(a => { a.fit.upper.reset(); a.fit.fore.reset(); a.hand.lastSeen = -Infinity; a.hand.recovery.reset(); });
   // 顔・目・耳の設定を初期値へ戻す（画面の入力欄も合わせる）
   face.ears = false; face.earSize = 1; face.earModel = 'classic'; face.earCol = '#1b1f25'; face.eyeMode = "off"; face.eyeCol = "#00e5ff"; face.eyeOp = 0.85;
   face.earLEDCol = '#ff9fc9'; face.earLEDOn = true;
@@ -1138,7 +1310,6 @@ function doReset() {
   $('maskDepth').value = maskSettings.depth; $('maskCol').value = maskSettings.color; syncMask();
   document.querySelectorAll("#eyeMode button").forEach(b => b.classList.toggle("sel", b.dataset.m === "off"));
   document.querySelectorAll("#eyeSw i").forEach(i => i.classList.remove("sel"));
-  applyDesign(DESIGNS.mk1);
   ARMS.forEach(a => { a.g.visible = false; a.state = "lost"; });
   clearArmModel();
   resetGadgetState();                                          // 溜め・弾・ジェスチャー判定・音を持ち越さない
@@ -1205,31 +1376,15 @@ $("earCol").oninput = e => {
 };
 
 /* ---------------- 撮影（PNG保存） #11 ---------------- */
-import { createCaptureController, composeFrame, canvasToPngBlob, makeFileName, downloadBlob } from './capture.js';
+import { createCaptureController, composeFrame, canvasToPngBlob } from './capture.js';
 const shotCanvas = document.createElement("canvas"); shotCanvas.width = W; shotCanvas.height = H;
 const shotCtx = shotCanvas.getContext("2d");
-const capture = createCaptureController({ isReady: () => video.readyState >= 2 && W > 0 && H > 0 });
+const capture = createCaptureController({ isReady: () => camState === "ready" && W > 0 && H > 0 });
 // 体験中はパネルが隠れるため、案内はボタン自体にも短く表示する
-const CAPTURE_LABEL = $("capture").textContent;
-let captureMsgTimer = null;
-function captureMsg(t) {
-  say(t);
-  $("capture").textContent = t;
-  clearTimeout(captureMsgTimer);
-  captureMsgTimer = setTimeout(() => { $("capture").textContent = CAPTURE_LABEL; }, 2000);
-}
-$("capture").onclick = () => {
-  if (!capture.request()) { captureMsg(capture.busy ? "保存処理中です" : "カメラの準備ができていません"); return; }
-  $("capture").disabled = true;
-  captureMsg("撮影中...");
-};
-function endCapture() { capture.finish(); $("capture").disabled = false; }
+function endCapture() { capture.finish(); }
 function cancelCapture() {
   capture.cancel();
-  if (!capture.busy) {
-    $("capture").disabled = false;
-    if (purchaseShot) { purchaseShot.reject(new Error("撮影を取り消しました")); purchaseShot = null; }
-  }
+  if (!capture.busy && purchaseShot) { purchaseShot.reject(new Error("撮影を取り消しました")); purchaseShot = null; }
 }
 // 購入用の撮影（#22）：PNG をダウンロードせずに返す。保存の撮影と同じ合成（video→eyec→gl）を使う
 let purchaseShot = null;
@@ -1242,25 +1397,18 @@ function requestPurchaseShot() {
 // renderer.render の直後に呼ぶ（WebGLの描画内容が消える前に読むため）
 function runCapture() {
   if (!capture.take()) return;
-  const forPurchase = purchaseShot;
+  const pending = purchaseShot;
   purchaseShot = null;
-  try {
-    composeFrame(shotCtx, [video, eyec, glCanvas], W, H);
-  } catch (e) {
+  if (!pending) { endCapture(); return; }
+  if (camState !== "ready") {
+    endCapture(); pending.reject(new Error("カメラが停止したため撮影しませんでした")); return;
+  }
+  try { composeFrame(shotCtx, [video, eyec, glCanvas], W, H); }
+  catch (e) {
     console.warn("撮影の合成に失敗:", e.message);
-    if (forPurchase) forPurchase.reject(new Error("撮影に失敗しました。"));
-    else captureMsg("撮影に失敗しました");
-    endCapture();
-    return;
+    pending.reject(new Error("撮影に失敗しました。")); endCapture(); return;
   }
-  if (forPurchase) {
-    canvasToPngBlob(shotCanvas).then(forPurchase.resolve, forPurchase.reject).finally(endCapture);
-    return;
-  }
-  canvasToPngBlob(shotCanvas)
-    .then(blob => { downloadBlob(blob, makeFileName(), { doc: document, urlApi: URL }); captureMsg("ダウンロードを開始しました"); })
-    .catch(e => { console.warn("PNG保存に失敗:", e.message); captureMsg("保存に失敗しました"); })
-    .finally(endCapture);
+  canvasToPngBlob(shotCanvas).then(pending.resolve, pending.reject).finally(endCapture);
 }
 
 /* ---------------- 仮想購入（撮影 → QR 受取） #22 ---------------- */
@@ -1284,7 +1432,8 @@ purchase = createPurchaseFlow({
   unregister: cancelReceipt,
   makeRequestId: newRequestId,
   drawQr,
-  onChange: () => {
+  onChange: (phase) => {
+    photoEffects.setEnabled(phase === 'countdown');
     document.body.classList.toggle("purchasing", purchase?.active ?? false);
     syncPhaseUI();
   },
@@ -1310,23 +1459,247 @@ function updateHud(now) {
   });
 }
 
+/* ---------------- タッチレス操作（指先カーソル） #36 ---------------- */
+// 腕を上げて人差し指で指すとカーソルが出て、ボタンの上で約1秒止めると選ぶ。▲▼の帯の上ではストアの一覧をスクロール。
+// 選択・体験・撮影・購入の各画面で三指送りとピンチ決定を共通利用する。
+// 仮想購入：カウントダウン中はギミック（写真のポーズ用）、案内・確認・QR の画面ではカーソル。
+import { createHandPointer, handModes } from './hand-pointer.js';
+import { createHandCursor } from './hand-cursor.js';
+import { createShopHands } from './shop-gesture.js';
+import { createInferenceScheduler } from './hand-motion.js';
+import { gestureScope, createGestureNavigation } from './gesture-navigation.js';
+const handPointer = createHandPointer(HAND_POINTER);
+const shopHands = createShopHands();
+const inferenceScheduler = createInferenceScheduler();
+cameraShop.setState(exp.phase, camState === "ready");
+const pinchTargets = new Map();
+let handMode = { cursor: false, gimmicks: true };
+// ギミックを動かしてよいか（体験中で、メニュー・購入の画面を手で操作していない時）
+function gimmicksOn() { return armDisplayMode(exp) === 'action' && handMode.gimmicks; }
+const handCursor = createHandCursor({
+  selector: '#panel button, #panel input[type=checkbox], #panel summary, #stage button, #storeIntro button, [data-hand-scroll]',
+  scrollSpeed: HAND_POINTER.scrollSpeed,
+  exclude: 'details, #staffConfirm, .tab.locked, #shopItems', // 商品一覧では保持選択しない。明示的な「選ぶ」ボタンは代替操作に残す
+  dwellSec: HAND_POINTER.dwellSec,
+  cooldownSec: HAND_POINTER.cooldownSec,
+  onSelect: () => playSfx("assemble-lock", { volume: 0.35, rate: 1.6 }),
+});
+function visitorGestureScope() {
+  return gestureScope({ phase: exp.phase, purchase: purchase?.phase ?? 'idle',
+    intro: !$("storeIntro").hidden, settings: document.body.classList.contains('shop-settings-open'),
+    staff: !$("staffConfirm").hidden, ready: camState === 'ready' });
+}
+function gestureRoot(scope) {
+  if (scope === 'intro') return $("storeIntro");
+  if (scope === 'settings') return $("panel");
+  if (scope?.startsWith('purchase:')) return $("purchase");
+  return scope === 'action' ? $("actionBar") : null;
+}
+function availableGestureControl(item) {
+  return !item.disabled && !item.hidden && !item.closest('[hidden]') && item.getClientRects().length > 0;
+}
+const gestureNavigation = createGestureNavigation({
+  available: availableGestureControl,
+  onChange: (target, index, total) => {
+    $("gestureNav").hidden = !target;
+    if (target) $("gestureNav").textContent = `左手：前へ / 右手：次へ / 親指＋人差し指：決定 ｜ ${index}/${total} ${target.textContent.trim() || target.getAttribute('aria-label') || '選択'} `;
+  },
+});
+function updateHandPointer(result, now) {
+  if (!HAND_POINTER.enabled) { handMode = { cursor: false, gimmicks: true }; handCursor.clear(); return; }
+  const lm = result.landmarks?.[0] ?? null;
+  handMode = handModes({ phase: exp.phase, purchase: purchase?.phase ?? 'idle' });
+  $("handMenu").hidden = true;
+  if (!visitorGestureScope() && !handMode.cursor) { handPointer.reset(); handCursor.clear(); return; }
+  // HandLandmarkerが使える間は画面を問わず同じ指先カーソルを使う。
+  if (!handLm) {
+    const point = handPointer.update(lm, now);
+    handCursor.setPoint(lm ? point : null, now, `pose-${point?.hand}`);
+  }
+}
+
+function updateGestureInput({ hands, labels, diagnostics }, now) {
+  const scope = visitorGestureScope();
+  const enabled = Boolean(scope) && HAND_POINTER.enabled;
+  const root = gestureRoot(scope);
+  if (enabled && root) gestureNavigation.sync(scope, [...root.querySelectorAll('button, input[type=checkbox], summary')]);
+  else gestureNavigation.clear();
+  const result = shopHands.update(hands, now, W / H, enabled, labels);
+  const visible = new Set(result.tracks.map(t => t.id));
+  for (const id of pinchTargets.keys()) if (!visible.has(id)) pinchTargets.delete(id);
+  for (const track of result.tracks) {
+    if (track.state === 'pinch') {
+      if (!pinchTargets.has(track.id)) pinchTargets.set(track.id, handCursor.targetAt(track.pointer));
+    } else pinchTargets.delete(track.id);
+  }
+  handCursor.setGesture(enabled ? result.primary : null, now);
+  if (!enabled) return;
+  if (result.primary) handCursor.setPoint(result.primary.pointer, now, `gesture-${result.primary.id}`, false);
+  if (scope !== 'shop') {
+    for (const event of result.events) {
+      if (visitorGestureScope() !== scope) break; // モーダルが切り替わった後のイベントは次画面へ送らない
+      if (event.event === 'browse-left') gestureNavigation.move(-1);
+      else if (event.event === 'browse-right') gestureNavigation.move(1);
+      else if (event.event === 'select') gestureNavigation.select(pinchTargets.get(event.id));
+    }
+    cameraShop.updateGesture({ ...(result.primary ?? { progress: 0, state: 'lost' }), event: null }, null,
+      now, result.primary?.sample, result.tracks, diagnostics);
+    return;
+  }
+  if (result.events.length) {
+    for (const event of result.events) cameraShop.updateGesture(event, pinchTargets.get(event.id), now, event.sample, result.tracks, diagnostics);
+  } else {
+    const state = !handLm ? handLmLoading ? 'loading' : 'unavailable' : 'lost';
+    const gesture = result.primary ?? { event: null, progress: 0, state };
+    cameraShop.updateGesture({ ...gesture, event: null }, null, now, result.primary?.sample, result.tracks, diagnostics);
+  }
+}
+
+/* ---------------- カメラの状態に応じた処理（#20） ---------------- */
+const CAM_MESSAGES = {
+  denied: "カメラの許可がブロックされています。アドレスバーの鍵マークや設定から、このサイトのカメラを「許可」に変えてから再試行してください（再試行だけでは許可は変わりません）。",
+  notFound: "カメラが見つかりません。USBの接続を確認してから再試行してください。",
+  busy: "カメラが他のアプリで使われているか、接続が切れています。他のアプリを閉じるか接続を確認してから再試行してください。",
+  unsupported: "このカメラは要求した解像度などに対応していません。",
+  playback: "カメラの映像を再生できませんでした。再試行してください。",
+  trackEnded: "カメラの接続が切れました。接続を確認してから再試行してください。",
+  videoStopped: "カメラの映像が止まりました。接続を確認してから再試行してください。",
+  unknown: "カメラを開始できませんでした。再試行してください。",
+};
+
+// 映像サイズが決まった時に、サイズに依存するものをすべて揃える（W/H を固定のまま復帰しない）
+function applyVideoSize(w, h) {
+  W = w; H = h;
+  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
+  skelCanvas.width = W; skelCanvas.height = H;
+  eyec.width = W; eyec.height = H;
+  shotCanvas.width = W; shotCanvas.height = H;
+  renderer.setSize(W, H, false);
+  camera.right = W; camera.top = H; camera.updateProjectionMatrix();
+  bloom.setSize(W, H);
+  bodyScale = 0.2 * W;
+  hairTracker.reset();
+  resetJoints();
+  ARMS.forEach(a => { a.fit.upper.reset(); a.fit.fore.reset(); a.hand.lastSeen = -Infinity; a.hand.recovery.reset(); });
+  face.lastSeen = -Infinity;
+  lastVideoTime = -1; lastFrame = null;
+  inferenceScheduler.reset();
+  $("camres").textContent = `WEBCAM (${W}×${H})`;
+}
+
+// 切断・失敗の時に、古い表示を残さない
+function enterCameraLoss() {
+  torsoDepth.visible = false;
+  ARMS.forEach(a => a.hand.recovery.reset());
+  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
+  cancelEquip();
+  cancelCapture();
+  ARMS.forEach(a => { a.g.visible = false; a.state = "lost"; });
+  clearArmModel();
+  gadget.views?.forEach(v => v.setVisible(false));
+  resetGadgetState();
+  flames.forEach(f => f.reset());
+  ears.forEach(e => { e.g.visible = false; });
+  earController.asset?.roots.forEach(r => { r.visible = false; });
+  ectx.clearRect(0, 0, W, H);
+  skelCtx.clearRect(0, 0, W, H);
+  [0, 1, 2].forEach(i => { $("lbl" + i).style.display = "none"; });
+  $("pose").textContent = "LOST"; $("pose").className = "bad";
+  $("trk").textContent = "LOST";
+  $("pill").className = "bad";
+  $("conf").textContent = "0%"; $("confbar").style.width = "0%";
+  $("fps").textContent = "0";
+  roomEnv.suspend();
+  face.lastSeen = -Infinity;
+  // 体験中は選択へ戻す。装着中は選択へ戻す（experience.js の RESET / BACK の挙動を確認すること）
+  if (exp.phase === PHASES.ACTION) exp = reduceExperience(exp, { type: EVENTS.BACK });
+  else if (exp.phase === PHASES.EQUIPPING) exp = reduceExperience(exp, { type: EVENTS.RESET });
+  // 手のカーソル（#36）も消す（映像が止まると、最後の位置のまま画面に残るため）
+  handPointer.reset(); gestureNavigation.clear(); shopHands.reset(); inferenceScheduler.reset(); pinchTargets.clear();
+  handCursor.clear(); $("handMenu").hidden = true;
+  syncPhaseUI();
+}
+
+function setCamPanel(show, text = "") {
+  $("camPanel").hidden = !show;
+  $("camMsg").textContent = text;
+  $("camRetry").disabled = camState === "starting";
+}
+
+function onCameraChange({ state, reason, width, height }) {
+  camState = state;
+  syncPhaseUI();
+  if (state === "ready") {
+    ensureHandLandmarker(); // 腕を装着する前からショップの三指送り・ピンチ選択を検出する
+    applyVideoSize(width, height);
+    $("camdot").className = "on";
+    $("cam").textContent = "ONLINE"; $("cam").className = "ok";
+    roomEnv.resume();
+    setCamPanel(false);
+  } else if (state === "starting") {
+    $("camdot").className = "";
+    $("cam").textContent = "WAIT"; $("cam").className = "";
+    setCamPanel(true, "カメラを準備中です...");
+    } else if (state === "idle") {
+  // 停止（画面からは呼ばない）。案内は出さない
+  $("camdot").className = "";
+  setCamPanel(false);
+  } else {                                   // lost / error
+    enterCameraLoss();
+    $("camdot").className = "";
+    $("cam").textContent = state === "lost" ? "LOST" : "ERROR"; $("cam").className = "bad";
+    setCamPanel(true, CAM_MESSAGES[reason] ?? CAM_MESSAGES.unknown);
+  }
+}
+
 /* ---------------- メインループ ---------------- */
 let lastVideoTime = -1, frames = 0, fps = 0, fpsStart = performance.now(), inferMs = 0, lastFrame = null;
 
 function loop() {
-  if (video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    const t0 = performance.now();
-    const result = landmarker.detectForVideo(video, t0);
+  const t0 = performance.now(), now = t0 / 1000;
+  frameDt = lastFrame === null ? 1 / 60 : Math.min(0.1, Math.max(0.001, now - lastFrame));
+  lastFrame = now;
+  if (camState === "ready") {
+    const job = inferenceScheduler.next(video.currentTime, now, {
+      pose: true,
+      hands: Boolean(handLm) && (Boolean(visitorGestureScope()) || (armsShown() && armModel.views?.some(v => v.hasFingers))),
+      face: face.ears || face.eyeMode !== "off" || maskSettings.enabled,
+    });
+    // 重い推論を別々の描画フレームへ分散する。どのモデルも同じ動画フレームを二度処理しない。
+    if (job === 'pose') {
+      lastVideoTime = video.currentTime;
+      const detected = landmarker.detectForVideo(video, t0);
+      const ownerIndex = participantGuard.update(detected.landmarks ?? [], now, W / H);
+      const currentPose = detected.landmarks?.[ownerIndex] ?? null;
+      if (currentPose) { participantPose = currentPose; participantAt = now; }
+      else if (now - participantAt > 0.2) participantPose = null;
+      const ownerMask = detected.segmentationMasks?.[ownerIndex];
+      (detected.segmentationMasks ?? []).forEach((mask, i) => { if (i !== ownerIndex) mask.close(); });
+      const result = { landmarks: currentPose ? [currentPose] : [],
+        segmentationMasks: ownerMask ? [ownerMask] : [] };
+      document.getElementById('shopParticipantState').textContent = participantPose
+        ? 'PLAYER LOCKED / 01' : '中央の体験者を確認中';
+      if (!participantPose) { shopHands.reset(); pinchTargets.clear(); handCursor.clear(); handPointer.reset(); }
+      processFrame(result, now);
+      updateHandPointer(result, now);
+      processBodyFit(result);
+      if (!handLm) updateGestureInput({ hands: [], labels: [] }, now);
+    } else if (job === 'hands') {
+      updateGestureInput(processHands(t0, now), now);
+    } else if (job === 'face') {
+      processFace(faceLm.detectForVideo(video, t0), now);
+    }
     inferMs = performance.now() - t0;
-    const now = t0 / 1000;
-
-    processFrame(result, now);
-    processBodyFit(result);
-    processHands(t0, now);
-    if (face.ears || face.eyeMode !== "off" || maskSettings.enabled) processFace(faceLm.detectForVideo(video, t0), now); // 顔検出は必要な時のみ実行
-    frameDt = lastFrame === null ? 1 / 30 : Math.min(0.1, Math.max(0.001, now - lastFrame));
-    lastFrame = now;
+    // 描画・装着アニメーションはカメラの新規フレームや推論の頻度を待たない。
+    if (exp.phase === PHASES.EQUIPPING && now - face.lastSeen < 0.2) {
+      const l = fp[234].p, r = fp[454].p, top = fp[10].p, chin = fp[152].p;
+      const scan = $("installFx");
+      scan.style.setProperty('--scan-x', `${(1 - (l.x + r.x) / 2 / W) * 100}%`);
+      scan.style.setProperty('--scan-y', `${(top.y + chin.y) / 2 / H * 100}%`);
+      scan.style.setProperty('--scan-width', `${Math.abs(l.x - r.x) / W * 135}%`);
+      scan.style.setProperty('--scan-height', `${Math.abs(top.y - chin.y) / H * 135}%`);
+    }
+    updateBodyOcclusion(now);
     ARMS.forEach(a => updateArm(a, now));
     updateAssembly(now);
     updateChargeHud();
@@ -1339,9 +1712,12 @@ function loop() {
     updateHud(now);
   }
   applyShake(frameDt);
-  if (roomEnv.update()) matchLighting(key, roomEnv.ambient, 0.25);
+  if (camState === "ready" && roomEnv.update()) matchLighting(key, roomEnv.ambient, 0.25);
   bloom.render(scene, camera);
   runCapture();                                               // 描画（ブルーム込み）の直後に撮影する（#11）
+  handCursor.render(performance.now() / 1000);
   requestAnimationFrame(loop);
 }
+$("camRetry").onclick = () => cam.retry();
+cam.start();
 loop();

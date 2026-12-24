@@ -222,7 +222,11 @@ const NET_FRAG = /* glsl */`
     float rim = (1.0 - smoothstep(0.0, 0.05, abs(r - 0.96)));
     // 網を走る電気のちらつき
     float zap = smoothstep(0.75, 1.0, noise(vec2(g.x * 0.7 + time * 9.0, g.y * 0.7 - time * 7.0)));
-    float v = (line * (0.55 + 0.9 * zap) + knot * 0.9 + rim * 1.2) * (1.0 - smoothstep(0.85, 1.0, r)) + rim * 0.4;
+    // 中心から外へ走る発光波と、網目の交点を結ぶエネルギー。
+    float scan = pow(max(0.0, cos(r * 25.0 - time * 5.0)), 14.0);
+    float spokes = pow(abs(cos(atan(p.y, p.x) * 6.0 + time * 0.35)), 48.0);
+    float v = (line * (0.8 + 1.3 * zap + scan * 1.2) + knot * 1.4 + spokes * scan * 0.35)
+      * (1.0 - smoothstep(0.85, 1.0, r)) + rim * 1.1;
     vec3 c = mix(color, vec3(1.0), zap * 0.5 + knot * 0.3) * v;
     gl_FragColor = vec4(c * alpha, 1.0);
     #include <colorspace_fragment>
@@ -240,4 +244,39 @@ export function createEnergyNet() {
   mesh.renderOrder = 12;
   mesh.visible = false;
   return markGlow(mesh);
+}
+
+// 手首から弾へ続く光の軌跡。固定長バッファを再利用し、射出ごとにオブジェクトを増やさない。
+export function createEnergyWake(segments = 24) {
+  const positions = new Float32Array(segments * 6), colors = new Float32Array(segments * 6);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const material = lightLinesMaterial(), object = markGlow(new THREE.LineSegments(geometry, material));
+  object.frustumCulled = false; object.renderOrder = 14; object.visible = false;
+  const axis = new THREE.Vector3(), side = new THREE.Vector3(), p = new THREE.Vector3();
+  return {
+    object,
+    update(from, to, width, color, alpha, time) {
+      object.visible = alpha > 0.01 && from.distanceToSquared(to) > 1;
+      if (!object.visible) return;
+      axis.subVectors(to, from).normalize(); side.set(-axis.y, axis.x, 0);
+      if (side.lengthSq() < 0.001) side.set(1, 0, 0); else side.normalize();
+      for (let i = 0; i < segments; i++) {
+        // 3本の螺旋が先端へ収束する。
+        const strand = i % 3, step = Math.floor(i / 3), count = Math.ceil(segments / 3);
+        for (let end = 0; end < 2; end++) {
+          const t = Math.min(1, (step + end) / count), taper = Math.sin(Math.PI * t);
+          const angle = t * 12 - time * 7 + strand * Math.PI * 2 / 3;
+          p.lerpVectors(from, to, t).addScaledVector(side, Math.cos(angle) * width * taper);
+          p.z += Math.sin(angle) * width * taper + 10;
+          const index = i * 6 + end * 3, hot = alpha * (0.25 + t * 0.75);
+          positions.set([p.x, p.y, p.z], index);
+          colors.set([color.r * hot, color.g * hot, color.b * hot], index);
+        }
+      }
+      geometry.attributes.position.needsUpdate = true; geometry.attributes.color.needsUpdate = true;
+    },
+    dispose() { geometry.dispose(); material.dispose(); },
+  };
 }

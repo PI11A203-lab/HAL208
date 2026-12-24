@@ -1,0 +1,126 @@
+/* 全画面の映像とHUD。videoと全描画canvasに同じcontainを使い、追跡座標を揃える。 */
+body { overflow: hidden; }
+header { position: fixed; inset: 0 0 auto; height: 72px; z-index: 12; background: #07111be8; backdrop-filter: blur(18px); }
+#exhibitionMain { display: block; padding: 0; }
+.camera-heading, .experience-steps, .camera-footnote { display: none; }
+.camera-frame, .phase-action .camera-frame { position: static; margin: 0; padding: 0; width: auto; max-width: none; border: 0; }
+.camera-frame::before, .camera-frame::after { display: none; }
+#stage { position: fixed; inset: 72px 0 0; border: 0; border-radius: 0; }
+#stage > video, #stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: center; }
+#stage::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg,#04111a66,transparent 22%,transparent 53%,#020b1499); z-index: 1; }
+#hud { z-index: 2; }
+.shop-boot-state { position: absolute; z-index: 8; left: 50%; top: 30%; transform: translateX(-50%); max-width: 80%; padding: 12px 20px; border: 1px solid #52768c; background: #081521e8; color: #c0e4f2; font-size: 12px; }
+.shop-boot-state[hidden] { display: none; }
+#panel { display: none; }
+body.shop-settings-open #panel { display: flex; flex-direction: column; position: fixed; z-index: 35; inset: 86px 22px 18px auto; width: min(440px,calc(100vw - 32px)); height: auto; min-height: 0; overflow: auto; background: #07121bf5; box-shadow: 0 20px 100px #000c; }
+#shopSettingsClose { align-self: flex-end; padding: 10px 16px; color: #d7f7ff; border: 1px solid #527589; background: #132633; margin-bottom: 14px; }
+.gesture-shop { position: absolute; inset: 0; z-index: 6; pointer-events: none; color: #dff6ff; }
+.gesture-shop[hidden] { display: none; }
+.gesture-shop button, #shopItems { pointer-events: auto; }
+.shop-heading { position: absolute; top: 22px; left: 32px; right: 32px; display: flex; justify-content: space-between; align-items: center; font: 11px var(--technical); letter-spacing: 2px; }
+.shop-heading i { display: inline-block; width: 6px; height: 6px; background: #96e8ff; box-shadow: 0 0 12px #60d9ff; margin-right: 9px; }
+.shop-heading small { display: inline-block; margin-left: 16px; font-size: 8px; color: #94b4c5; }
+.shop-heading button { padding: 10px 16px; border: 1px solid #6a99ae88; background: #071722b8; color: #c2e2f0; font: 10px var(--display); letter-spacing: 1px; }
+.shop-categories { position: absolute; left: 32px; top: 76px; display: flex; gap: 8px; pointer-events: auto; }
+.shop-categories button { min-height: 42px; padding: 10px 22px; border: 1px solid #79bad54d; background: #081826c4; color: #9cb9c8; font: 12px var(--display); letter-spacing: 1.5px; backdrop-filter: blur(12px); }
+.shop-categories small { font: 8px var(--technical); margin-right: 9px; }
+.shop-categories button[aria-pressed="true"] { border-color: #9de7ff; color: #e5faff; box-shadow: inset 0 -2px #8fddf5; background: #204557bf; }
+.shop-dock { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); width: calc(100% - 64px); }
+.shop-current { display: flex; align-items: center; gap: 15px; margin-bottom: 10px; text-shadow: 0 2px 8px #000; }
+.shop-current > span { font: 9px var(--technical); letter-spacing: 2px; color: #9dc8da; }
+.shop-current strong { font: 17px var(--display); letter-spacing: 1px; }
+.shop-current small { margin-left: auto; font: 10px var(--technical); letter-spacing: 2px; color: #a2d9ee; }
+.shop-carousel { display: flex; align-items: stretch; gap: 10px; }
+.shop-carousel > button { flex: 0 0 38px; border: 1px solid #6c9bb277; background: #081623ce; color: #a9e5ff; font: 32px var(--display); }
+#shopItems { display: flex; gap: 12px; overflow-x: auto; overflow-y: hidden; min-width: 0; flex: 1; scrollbar-width: none; scroll-snap-type: x mandatory; padding: 5px; margin: -5px; }
+#shopItems::-webkit-scrollbar { display: none; }
+.shop-item { position: relative; flex: 0 0 calc((100% - 24px) / 3); min-width: 170px; height: 142px; display: grid; grid-template-columns: 105px 1fr; grid-template-rows: 1fr auto auto; text-align: left; padding: 15px 13px 12px 5px; border: 1px solid #76a5bc66; color: #bfd7e3; background: linear-gradient(130deg,#132b3ad9,#06131ff0); backdrop-filter: blur(18px); scroll-snap-align: center; }
+.shop-item img, .shop-optic { grid-column: 1; grid-row: 1 / 4; align-self: center; width: 105px; height: 110px; object-fit: contain; filter: drop-shadow(0 5px 12px #0009); }
+.shop-optic { display: grid; place-items: center; font: 68px var(--display); color: #80d6f3; text-shadow: 0 0 18px #5ad9ff88; }
+.shop-item strong { align-self: end; font: 12px var(--display); letter-spacing: .7px; }
+.shop-item small { color: #8cabbc; font-size: 9px; line-height: 1.5; margin-top: 5px; }
+.shop-item em { font: 8px var(--technical); font-style: normal; letter-spacing: 1px; color: #8fd6f0; margin-top: 9px; }
+.shop-item.is-focused { border-color: #b1ebff; background: linear-gradient(125deg,#28536adf,#0d2332ee); box-shadow: inset 0 2px #a6e5ff,0 0 20px #72caff22; }
+.shop-item[aria-pressed="true"] em { color: #a7f2d8; }
+.shop-item[aria-pressed="true"]::after { content: ''; position: absolute; top: 7px; right: 7px; width: 4px; height: 4px; background: #a7f2d8; box-shadow: 0 0 7px #62ffc8; }
+.shop-bottom { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 15px; }
+.shop-gesture-hint { display: flex; align-items: center; gap: 11px; min-width: 0; text-shadow: 0 1px 8px #000; }
+#shopPinchProgress { --progress: 0%; flex: 0 0 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; border: 1px solid #90d6ed77; color: #c9f2ff; background: conic-gradient(#a0e8ff var(--progress),#0c2230 var(--progress)); }
+.shop-gesture-hint span { font: 10px var(--technical); letter-spacing: 1px; color: #c5e9f6; }
+.shop-gesture-hint i { font-style: normal; color: #70b1cc; margin: 0 12px; }
+.shop-gesture-hint b { font-weight: 400; }
+.shop-gesture-hint p { font-size: 10px; line-height: 1.5; color: #a2c1d2; margin: 5px 0 0; }
+.shop-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.shop-actions button { min-height: 45px; border: 1px solid #7cadc388; padding: 10px 17px; color: #d0effb; background: #0c2030ea; font-size: 11px; }
+.shop-actions #shopInstall { background: #a2ddf0; border-color: #a2ddf0; color: #08212c; clip-path: var(--cut); font-weight: 600; }
+#shopInstall span { margin-left: 10px; }
+body:not(.phase-action) #actionBar { bottom: auto; top: 78px; left: auto; right: 32px; z-index: 7; }
+body:not(.phase-action) #capture { min-height: 40px; padding: 8px 12px; font-size: 10px; }
+#camPanel { z-index: 40; }
+#purchase, #staffConfirm { z-index: 45; }
+@media (max-width: 900px) {
+  .shop-heading { left: 16px; right: 16px; top: 15px; }
+  .shop-heading small { display: none; }
+  .shop-categories { left: 16px; top: 66px; gap: 5px; }
+  .shop-categories button { padding: 9px 12px; font-size: 10px; }
+  .shop-categories small { display: none; }
+  .shop-dock { width: calc(100% - 32px); bottom: 16px; }
+  .shop-item { flex-basis: 205px; grid-template-columns: 85px 1fr; height: 123px; }
+  .shop-item img, .shop-optic { width: 85px; height: 93px; }
+  .shop-current > span { display: none; }
+  .shop-bottom { align-items: flex-end; }
+  .shop-actions button { padding: 9px 12px; }
+  .shop-gesture-hint span { font-size: 9px; }
+  .shop-gesture-hint i { margin: 0 5px; }
+  .shop-gesture-hint p { max-width: 240px; }
+  body:not(.phase-action) #actionBar { top: 115px; right: 16px; }
+}
+@media (max-width: 600px), (max-height: 650px) {
+  header { height: 58px; }
+  #stage { top: 58px; }
+  .shop-item { height: 103px; grid-template-columns: 75px 1fr; }
+  .shop-item img, .shop-optic { width: 75px; height: 80px; }
+  .shop-item small { display: none; }
+  .shop-bottom { margin-top: 10px; flex-wrap: wrap; gap: 8px; }
+  .shop-gesture-hint { flex: 1; }
+  .shop-gesture-hint p { font-size: 9px; max-width: none; }
+  .shop-gesture-hint span, #shopPinchProgress { display: none; }
+  .shop-actions { margin-left: auto; }
+  .shop-actions button { min-height: 38px; padding: 8px; font-size: 10px; }
+  .shop-current { margin-bottom: 7px; }
+  .shop-current strong { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { #shopItems { scroll-behavior: auto; } }
+
+/* 三指送り・ピンチ決定を購入と体験の画面でも共通表示する。 */
+.gesture-focus { outline: 2px solid #b1edff !important; outline-offset: 4px; box-shadow: 0 0 22px #7bdfff60 !important; }
+#gestureNav { position: fixed; z-index: 60; top: 82px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 40px); padding: 9px 15px; border: 1px solid #7bbdd577; background: #071827ed; color: #c8eeff; font: 10px var(--technical,monospace); line-height: 1.6; text-align: center; pointer-events: none; }
+#gestureNav[hidden] { display: none; }
+@media(max-height:650px) { #gestureNav { top: 65px; padding: 5px 10px; } }
+
+/* 撮影・写真確認は中央の従来レイアウトを使用し、操作ボタンを押しやすくする。 */
+#purchase .pBtns button { min-height: 48px; }
+
+/* 旧体験画面の16:9最大幅を解除し、選択・体験・撮影の全てで同じステージ幅にする。 */
+body #stage, body.phase-action #stage { width: auto; max-width: none; margin: 0; }
+
+/* 入力ゲージは全画面で同じ場所（指先）に表示する。 */
+.hand-cursor::after { content: attr(data-label); position: absolute; top: 64px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 8px; border: 1px solid #8cdbf566; background: #071827e8; color: #d9f5ff; font: 11px var(--technical,monospace); }
+.hand-cursor[data-label=""]::after { display: none; }
+.hand-cursor[data-gesture="done"] .hc-fill { stroke: #adffdd; }
+.hand-cursor[data-gesture="pinch"] .hc-dot, .hand-cursor[data-gesture="browse"] .hc-dot { fill: #83e2ff; }
+
+/* 約1秒の装着同期。操作・写真には重ならず、顔装備がある時だけ顔を走査する。 */
+#installFx { position:absolute; inset:0; pointer-events:none; z-index:12; --scan-x:50%; --scan-y:35%; --scan-width:22%; --scan-height:40%; }
+#installFx[hidden] { display:none; }
+.install-readout { position:absolute; top:22%; left:50%; transform:translateX(-50%); display:grid; gap:9px; min-width:270px; max-width:80%; padding:18px 24px; background:#061827d9; border-left:2px solid #a4e9ff; color:#cdefff; font:11px var(--technical,monospace); letter-spacing:.1em; }
+#installModules { font-size:9px; line-height:1.6; color:#82c6df; }
+.install-readout>i { height:2px; background:#a4e9ff; transform-origin:left; animation:install-load .85s ease-out both; }
+.install-scan { display:none; position:absolute; left:var(--scan-x); top:var(--scan-y); width:var(--scan-width); height:var(--scan-height); transform:translate(-50%,-50%); border:1px solid #92e2ff88; clip-path:polygon(0 0,25% 0,25% 1%,75% 1%,75% 0,100% 0,100% 100%,75% 100%,75% 99%,25% 99%,25% 100%,0 100%); }
+.has-face .install-scan { display:block; }
+.has-face .install-readout { top:auto; bottom:23%; }
+.install-scan>i { position:absolute; left:0; right:0; height:2px; background:#b1efff; box-shadow:0 0 20px #61d5ff; animation:install-scan .85s ease-in-out both; }
+.install-scan>span { position:absolute; bottom:8px; left:10px; color:#9ce4ff; font:9px var(--technical,monospace); }
+@keyframes install-load { from{transform:scaleX(0)} to{transform:scaleX(1)} }
+@keyframes install-scan { from{top:0;opacity:.3} 50%{opacity:1} to{top:100%;opacity:.3} }
+@media(prefers-reduced-motion:reduce) { .install-readout>i,.install-scan>i { animation:none; } .install-scan>i { top:50%; } }

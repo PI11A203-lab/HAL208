@@ -50,7 +50,7 @@ export function createPurchaseFlow({
     }
     if (phase === PURCHASE.COUNTDOWN) {
       const left = countdownLeft(state, now, timing);
-      $('pCountNum').textContent = state.shooting || left === 0 ? '📸' : String(left);
+      $('pCountNum').textContent = state.shooting || left === 0 ? '0' : String(left);
     }
     if (phase === PURCHASE.QR) {
       const left = Math.max(0, Math.ceil(timing.qrSec - (now - state.since)));
