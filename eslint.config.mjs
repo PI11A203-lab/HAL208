@@ -5,7 +5,7 @@ export default [
   { ignores: ['node_modules/**', 'coverage/**', 'test-results/**'] },
   js.configs.recommended,
   {
-    files: ['project-chrome/js/**/*.js'],
+    files: ['project-chrome/js/**/*.js', 'cloudflare/**/*.mjs'],
     languageOptions: { globals: globals.browser },
     // 試作中の補助関数・計測値は許容し、実行時エラーにつながる規則を優先する。
     rules: { 'no-unused-vars': 'off' },

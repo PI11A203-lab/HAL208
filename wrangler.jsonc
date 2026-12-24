@@ -1,0 +1,17 @@
+{
+  "name": "hal208",
+  "account_id": "a6d1a427beffc5898641e90e99cdb49b",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-24",
+  "assets": {
+    "directory": ".cloudflare-dist/public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/r/*"]
+  },
+  "migrations": [{ "tag": "receipt-v1", "new_sqlite_classes": ["ReceiptStore"] }],
+  "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "RECEIPTS", "class_name": "ReceiptStore" }]
+    }
+  }
+}

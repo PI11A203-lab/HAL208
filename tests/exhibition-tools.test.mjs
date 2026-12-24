@@ -47,7 +47,7 @@ test('運用ガイドの操作名・キーが実装に存在する', async () =>
   const main = await read('project-chrome/js/main.js');
   const intro = await read('project-chrome/js/intro.js');
   // 受取ページ（スマホ側）は serve.mjs が返すので、その文言も画面の一部として扱う
-  const screens = html + await read('scripts/receipt-server.mjs');
+  const screens = html + await read('project-chrome/js/receipt-page.js');
   const client = await read('project-chrome/js/receipt-client.js') + await read('scripts/receipt-server.mjs');
   const labels = ['SKIP SEQUENCE', '装着して体験する', '? GUIDE', '撮影へ進む', '← BACK TO SELECT', 'RESET',
     'スタッフ用設定 / SYSTEM', 'Volume', 'Effects quality', 'Room reflections', '計測情報を表示', 'ARM CONTROL',
@@ -143,6 +143,8 @@ async function makeCopy(t) {
   await mkdir(join(repo, 'scripts'), { recursive: true });
   await mkdir(join(repo, 'project-chrome', 'js'), { recursive: true });
   for (const name of [...SCRIPTS, 'serve.mjs', 'receipt-server.mjs']) await copyFile(join(root, 'scripts', name), join(repo, 'scripts', name));
+  await copyFile(join(root, 'package.json'), join(repo, 'package.json'));
+  await copyFile(join(root, 'project-chrome', 'js', 'receipt-page.js'), join(repo, 'project-chrome', 'js', 'receipt-page.js'));
   await writeFile(join(repo, 'project-chrome', 'index.html'), '<!DOCTYPE html><title>test</title>');
   await writeFile(join(repo, 'project-chrome', 'js', 'main.js'), 'export {};');
   const stop = join(repo, 'scripts', 'stop-exhibition.ps1');
