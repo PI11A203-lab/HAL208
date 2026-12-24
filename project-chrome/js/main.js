@@ -1,11 +1,15 @@
 import * as THREE from "three";
-import { renderArmCards } from './collection.js';
+import { renderArmCards, cameraShop } from './collection.js';
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { loadGLB, loadArmTemplate, createArmView } from "./arms.js";
 import { createRequestTracker, handTip, handBackNormal, assignHands } from "./arm-model.js";
+import { createPhotoEffectHold } from './photo-effect.js';
+const photoEffects = createPhotoEffectHold();
+import { createHandRecovery } from './hand-recovery.js';
+import { torsoSurface, torsoIndices } from './body-occlusion.js';
 import { measureWidth, createSmoother } from "./body-fit.js";
 import { createGadgetView } from "./gadget.js";
-import { createFlame, configureFx } from "./flame.js";
+import { createFlame, configureFx, GLOW_LAYER } from "./flame.js";
 import { createBloom } from "./bloom.js";
 import { createVideoEnvironment, matchLighting } from "./env.js";
 import { ASSEMBLY_STAGES, ASSEMBLY_TIMING, assemblyDuration, lockedBetween } from "./assembly.js";
@@ -14,11 +18,12 @@ import { playSfx, setLoop, setSfxMuted, setSfxVolume, sfxMuted, stopAllLoops, un
 import { createChargeController, createGestureTrigger, createPunchDetector, shotPhase, shotDuration, isAimPose, elbowAngle,
          classifyHand, createStableLabel, isFist, isOpenHand, GESTURE_TO_GADGET } from "./gadget-logic.js";
 import { earShape } from "./face.js";
-import { trackState, armAge, shoulderWidth, isFinitePoint, clampZStep, gateZByVis, reprojectXY, handOrientation, HOLD_SEC } from "./arm-tracking.js";
+import { trackState, armAge, shoulderWidth, isFinitePoint, clampZStep, gateZByVis, reprojectXY, handOrientation, createPointMotion, HOLD_SEC } from "./arm-tracking.js";
 import { createEarController } from './ear-state.js';
 import { loadEarAsset } from './ear-model.js';
 import { loadMaskAsset } from './mask-model.js';
 import { fitMask } from './mask-fit.js';
+import { armGesture, armGestureLabel } from './arm-gesture.js';
 import { createLoadoutMenu } from './loadout-menu.js';
 import { MASK_MODELS, MASK_DEFAULTS } from './config.js?v=33-develop-merge';
 import { createHairTracker } from './hair-tracking.js';
@@ -32,6 +37,10 @@ const skelCanvas = document.getElementById("skel");
 const skelCtx = skelCanvas.getContext("2d");
 const info = document.getElementById("info");
 const loadoutMenu = createLoadoutMenu(document);
+import { createParticipantGuard, createParticipantHands } from './participant-guard.js';
+const participantGuard = createParticipantGuard();
+const participantHands = createParticipantHands();
+let participantPose = null, participantAt = -Infinity;
 
 /* ---------------- 設定 ---------------- */
 // 初期設定は config.js から読み込みます。
@@ -61,7 +70,7 @@ try {
       delegate: "GPU",
     },
     runningMode: "VIDEO",
-    numPoses: 1,
+    numPoses: 3,
     outputSegmentationMasks: true, // 人物の切り抜き：腕の実際の太さを測るために使う
   });
   // 顔モデル：猫耳と目のエフェクト用
@@ -177,6 +186,7 @@ scene.add(assemblyFx.sparks.object, ...assemblyFx.flashes);
 
 function startAssembly() {
   armModel.assembly = { start: null, prev: -0.001 };
+  armModel.views?.forEach((v, i) => v.setAssembly(0, [(ARMS[i].ids[0] === 12 ? -1 : 1) * W * 0.35, H * 0.15, 100]));
   const box = $("assemblybox");
   box.innerHTML = `<b>ASSEMBLING // ${design.name}</b>`;
   box.style.display = "none";
@@ -205,7 +215,7 @@ function updateAssembly(now) {
   });
   assemblyFx.sparks.update(frameDt, bodyScale * 4);
   if (!a || armModel.status !== "ready") return;
-  const visible = ARMS.filter(arm => arm.state !== "lost" && armDisplayMode(exp) === 'action');
+  const visible = ARMS.filter(arm => arm.state !== "lost" && (exp.phase === PHASES.EQUIPPING || armDisplayMode(exp) === 'action'));
   if (a.start === null) {
     if (!visible.length) { armModel.views.forEach(v => v.setAssembly(0)); return; }   // 人が映るまで待つ
     a.start = now;
@@ -282,11 +292,12 @@ async function useArmModel(id, { animate = true } = {}) {
 /* ---------------- 関節の追跡点 ---------------- */
 // 11-16=肩/肘/手首。17-20=手の向き用（小指/人差し指付け根の左右、handOrientation で使用）。
 const JOINTS = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+const BODY_JOINTS = [...JOINTS, 23, 24];
 const joints = {};
 function resetJoints() {
-  for (const id of JOINTS) {
+  for (const id of BODY_JOINTS) {
     joints[id] = { fx: new OneEuro(), fy: new OneEuro(), fz: new OneEuro(),
-                   p: new THREE.Vector3(), raw: new THREE.Vector2(), lastSeen: -Infinity, vis: 0 };
+                   motion: createPointMotion(), p: new THREE.Vector3(), raw: new THREE.Vector2(), lastSeen: -Infinity, vis: 0 };
   }
 }
 resetJoints();
@@ -323,8 +334,9 @@ function processBodyFit(result) {
 // 指に分かれたGLB腕を表示している間だけ、手の21点を検出して指の節を動かす
 let handLm = null, handLmLoading = false;
 for (const arm of ARMS) {
-  arm.hand = { pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })), lastSeen: -Infinity,
-               f: Array.from({ length: 21 }, () => [new OneEuro(), new OneEuro(), new OneEuro()]) };
+  arm.hand = { recovery: createHandRecovery(), pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })), lastSeen: -Infinity,
+               f: Array.from({ length: 21 }, () => [new OneEuro(), new OneEuro(), new OneEuro()]),
+               motion: Array.from({ length: 21 }, () => createPointMotion()) };
 }
 
 async function ensureHandLandmarker() {
@@ -340,17 +352,21 @@ async function ensureHandLandmarker() {
       numHands: 2,
     });
   } catch (e) {
-    console.warn("手の追跡モデルを読み込めませんでした。指は固定の形で表示します。", e);
+    console.warn("手の追跡モデルを読み込めませんでした。マウスか指先カーソルで操作できます。腕の指は固定の形で表示します。", e);
   } finally {
     handLmLoading = false;
   }
 }
 
 function processHands(t0, now) {
-  if (!handLm || !armModel.views?.some(v => v.hasFingers) || !armsShown()) return;
+  const fingers = armModel.views?.some(v => v.hasFingers) && armsShown();
+  if (!handLm || (!fingers && !visitorGestureScope())) return { hands: [], labels: [] };
   const res = handLm.detectForVideo(video, t0);
-  const hands = res.landmarks ?? [];
-  if (!hands.length) return;
+  const detection = participantHands.update(res.landmarks ?? [],
+    (res.handedness ?? []).map(list => list[0]?.categoryName ?? null),
+    participantPose, now - participantAt, now, W / H);
+  const { hands } = detection;
+  if (!hands.length || !fingers) return detection;
   const pick = assignHands(hands.map(l => ({ x: l[0].x * W, y: l[0].y * H })),
                            ARMS.map(a => joints[a.ids[2]].p), bodyScale * 0.6);
   const minCutoff = 3.0 * Math.pow(0.1, settings.smooth);
@@ -358,32 +374,37 @@ function processHands(t0, now) {
     if (pick[i] < 0) return;
     const h = arm.hand, reset = now - h.lastSeen > 0.3;
     hands[pick[i]].forEach((q, k) => {
+      if (!isFinitePoint(q)) return;
       const f = h.f[k];
       if (reset) f.forEach(x => x.reset());
       h.pts[k].x = f[0].filter(q.x * W, now, minCutoff, BETA);
       h.pts[k].y = f[1].filter(q.y * H, now, minCutoff, BETA);
       h.pts[k].z = f[2].filter(q.z * W, now, minCutoff, BETA);
+      h.motion[k].push(h.pts[k], now);
     });
     h.lastSeen = now;
   });
+  return detection;
 }
 
 // 手の21点をシーン座標にし、手首を腕の手首に合わせる
-function handPose(arm, wrist, now) {
+function handPose(arm, elbow, wrist, now) {
   const h = arm.hand;
-  if (now - h.lastSeen > 0.25) return null;
-  const pts = h.pts.map(p => [p.x, H - p.y, -p.z * settings.depth]);
-  const d = [0, 1, 2].map(i => wrist[i] - pts[0][i]);
-  pts.forEach(p => { p[0] += d[0]; p[1] += d[1]; p[2] += d[2]; });
-  const palm = Math.hypot(...[0, 1, 2].map(i => pts[5][i] - pts[17][i]));
-  return { points: pts, back: handBackNormal(pts, arm.ids[0] === 12), radius: palm * 0.62 * BODY_FIT.cover };
+  const smoothed = h.motion.map(motion => motion.sample(now, bodyScale * 0.04));
+  const pts = smoothed.some(p => !p) ? null : smoothed.map(p => [p.x, H - p.y, -p.z * settings.depth]);
+  if (pts) {
+    const d = [0, 1, 2].map(i => wrist[i] - pts[0][i]);
+    pts.forEach(p => { p[0] += d[0]; p[1] += d[1]; p[2] += d[2]; });
+  }
+  const recovered = h.recovery.update(pts, elbow, wrist, now, h.lastSeen, arm.ids[0] === 12);
+  return recovered ? { ...recovered, back: handBackNormal(recovered.points, arm.ids[0] === 12), radius: recovered.radius * BODY_FIT.cover } : null;
 }
 
 function processFrame(result, now) {
   const lm = result.landmarks[0];
   if (!lm) return;
   const minCutoff = 3.0 * Math.pow(0.1, settings.smooth); // 0 → 3Hz（平滑化が弱い）、1 → 0.3Hz（平滑化が強い）
-  for (const id of JOINTS) {
+  for (const id of BODY_JOINTS) {
     const q = lm[id], j = joints[id];
     // 欠落点は visibility を参照する前に弾く（q が無いと q.visibility で TypeError になるため）。
     // lastSeen を更新せず最後の位置を保持する（契約：異常点で跳ばさない）。
@@ -403,6 +424,7 @@ function processFrame(result, now) {
     const zGated = gateZByVis(j.p.z, zFiltered, j.vis, ARM_TUNING.zVisFreeze);
     const z = clampZStep(j.p.z, zGated, bodyScale * ARM_TUNING.zMaxStepRatio);
     j.p.set(x, y, z);
+    j.motion.push(j.p, now);
     j.raw.set(q.x * W, q.y * H);
     j.lastSeen = now;
   }
@@ -429,6 +451,32 @@ const conv = p => {
   return new THREE.Vector3(r.x, r.y, zScene);
 };
 
+// RGBを塗らず深度だけを書き、胴体より後ろの装備を映像の後ろへ隠す。
+const torsoGeometry = new THREE.BufferGeometry();
+torsoGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(25 * 3), 3));
+torsoGeometry.setIndex(torsoIndices());
+const torsoDepth = new THREE.Mesh(torsoGeometry, new THREE.MeshBasicMaterial({
+  colorWrite: false, depthWrite: true, side: THREE.DoubleSide,
+}));
+torsoDepth.renderOrder = -100;
+torsoDepth.frustumCulled = false;
+torsoDepth.visible = false;
+torsoDepth.layers.enable(GLOW_LAYER);
+scene.add(torsoDepth);
+function updateBodyOcclusion(now) {
+  const points = {};
+  for (const id of [11, 12, 23, 24]) {
+    const j = joints[id];
+    points[id] = { ...j, p: j.motion.sample(now, bodyScale * 0.06) ?? j.p };
+  }
+  const surface = armsShown() ? torsoSurface(points, now, W) : null;
+  torsoDepth.visible = Boolean(surface);
+  if (!surface) return;
+  const attr = torsoGeometry.getAttribute('position');
+  surface.forEach((p, i) => { const v = conv(p); attr.setXYZ(i, v.x, v.y, v.z); });
+  attr.needsUpdate = true;
+}
+
 function setCyl(mesh, a, b, r) {
   const d = new THREE.Vector3().subVectors(b, a);
   const len = Math.max(d.length(), 1e-3);
@@ -448,8 +496,8 @@ const gadget = { kind: "off", views: null, requests: createRequestTracker(),
                  triggers: ARMS.map(() => createGestureTrigger({ hold: 0.2 })), punches: ARMS.map(() => createPunchDetector()),
                  labels: ARMS.map(() => null) };
 // 待機中に表示する装置の形（AUTO の時は射出装置）
-const idleKind = () => (gadget.kind === "auto" ? "plasma" : gadget.kind);
-const flames = ARMS.map(() => { const f = createFlame(); scene.add(f.object); return f; });
+const idleKind = () => (gadget.kind === "auto" ? (armGesture(selected).effect === "flame" ? "plasma" : armGesture(selected).effect) : gadget.kind);
+const flames = ARMS.map(() => { const f = createFlame({ dramatic: true, embers: 72, smoke: 12 }); scene.add(f.object); return f; });
 const pointing = ARMS.map(() => ({ since: null }));
 let frameDt = 1 / 30;
 const ease01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
@@ -457,6 +505,8 @@ const ease01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3
 // 1本の腕のギミックの状態（溜め・発射中の弾・ジェスチャー判定・指先の火）を初期状態に戻す。
 // 追跡を失った時と RESET の時に呼び、溜めた時間や弾が後から復活しないようにする
 function resetArmGadget(i) {
+  photoEffects.clear(`shot-${i}`);
+  photoEffects.clear(`flame-${i}`);
   gadget.ctrls[i].reset();
   gadget.shots[i] = null;
   gadget.triggers[i].reset();
@@ -520,6 +570,7 @@ function startShot(i, power, opened, now, dir, kind = idleKind()) {
   const arm = ARMS[i];
   const origin = kind === "fist" ? conv(joints[arm.ids[2]].p).toArray() : view.muzzle;
   const range = gadget.foreLen[i] * GADGET.range * (0.7 + 0.6 * power);
+  photoEffects.clear(`shot-${i}`);
   gadget.shots[i] = { start: now, kind, power, opened, origin, dir, range };
   gadget.ctrls[i].busy(now + shotDuration(kind, power, opened));
 }
@@ -539,21 +590,17 @@ function updateHandLabel(i, pts) {
   return currentLabel[i];
 }
 
-function autoGestures(i, pts, angle, aiming, now) {
-  const label = currentLabel[i];
+function autoGestures(i, pts, angle, now) {
+  const label = pts ? armGestureLabel(selected, currentLabel[i]) : null;
   gadget.labels[i] = label;
   const dir = gadget.curDir[i];
-  // ロケットパンチ：拳を握って肘を勢いよく伸ばす（手が見えない時は腕の動きだけで判定）
-  if (gadget.punches[i].update(now, angle, !pts || label === "fist")) startShot(i, 1, false, now, dir, "fist");
-  // NET・HOOK：手の形を少し保つと発射
+  // TITANのみ：手を追跡した拳と肘の伸展を組み合わせる。
+  if (gadget.punches[i].update(now, angle, label === "fist")) startShot(i, 1, false, now, dir, "fist");
+  // MK-Iのみ：人差し指＋小指を少し保つとNETを発射。
   const g = gadget.triggers[i].update(now, label);
   if (g && GESTURE_TO_GADGET[g]) startShot(i, 1, false, now, dir, GESTURE_TO_GADGET[g]);
-  // PLASMA：腕を上げて手を開くと溜め始め、拳を握る（または腕を下ろす）と発射。
-  // 溜めている間は、手の形が一瞬あいまいになっても（null）発射しない
-  if (!aiming) return false;
-  if (!pts) return true;
-  if (gadget.ctrls[i].mode === "charging") return label === "open" || label === null;
-  return label === "open";
+  // NEON EDGEのFLAMEはupdateFlameで処理。AUTOでは別の溜め動作を開始しない。
+  return false;
 }
 
 // s：{ el, wr（シーン座標の THREE.Vector3）, thickness, hand（handPose の結果か null） }。戻り値：手をずらす量
@@ -570,10 +617,10 @@ function updateGadget(arm, s, now) {
   const [ps, pe, pw] = arm.ids.map(id => joints[id].p);
   const aiming = isAimPose(ps, pe, pw);
   if (aiming) gadget.aimDir[i] = gadget.curDir[i];
-  const pts = s.hand?.points;
+  const pts = s.hand?.tracked ? s.hand.points : null;
   let ev;
   if (gadget.kind === "auto") {
-    const charging = autoGestures(i, pts, elbowAngle(ps, pe, pw), aiming, now);
+    const charging = autoGestures(i, pts, elbowAngle(ps, pe, pw), now);
     ev = ctrl.update(now, { aiming: charging });
   } else {
     ev = ctrl.update(now, { aiming, fist: pts ? isFist(pts) : false, open: pts ? isOpenHand(pts) : false, tracked: Boolean(pts) });
@@ -584,9 +631,16 @@ function updateGadget(arm, s, now) {
     phase = shotPhase(now - shot.start, shot.kind, shot.power, { opened: shot.opened });
     if (!phase.active) { gadget.shots[i] = shot = null; phase = null; }
   }
+  if (shot && phase?.active && ['net', 'fist'].includes(shot.kind)) {
+    const score = shot.kind === 'net' ? phase.impact * (1 - phase.fade)
+      : phase.flying ? 1 - Math.abs(phase.travel - 0.6) : 0;
+    photoEffects.remember(`shot-${i}`, { ...shot, phase }, now, score, shot.start);
+  }
+  const held = photoEffects.get(`shot-${i}`, now);
+  const visualShot = held ?? (shot ? { ...shot, phase } : null);
   const offset = view.update({ elbow: s.el.toArray(), wrist: s.wr.toArray(), thickness: s.thickness, config: GADGET,
-                       kind: shot?.kind ?? idleKind(), open: ease01(ctrl.held / 0.3), charge: ctrl.charge,
-                       shot: shot ? { ...shot, phase } : null }, frameDt);
+                       kind: visualShot?.kind ?? idleKind(), open: ease01(ctrl.held / 0.3), charge: ctrl.charge,
+                       shot: visualShot }, frameDt);
   shakeAmp = Math.min(1, shakeAmp + view.takeShake());
   return offset;
 }
@@ -604,9 +658,12 @@ function applyShake(dt) {
 // 人差し指だけを立てると、指先に火がつく（手を追跡している時のみ）
 function updateFlame(arm, hand, now) {
   const i = ARMS.indexOf(arm), st = pointing[i];
-  const on = gimmicksOn() && Boolean(hand) && currentLabel[i] === "point";
+  const on = gimmicksOn() && Boolean(hand?.tracked) && armGestureLabel(selected, currentLabel[i]) === "point";
   if (on) { if (st.since === null) st.since = now; } else st.since = null;
-  const lit = on && now - st.since >= FLAME.holdSec;
+  const active = on && now - st.since >= FLAME.holdSec;
+  if (active) photoEffects.remember(`flame-${i}`, true, now);
+  if (!hand?.tracked) photoEffects.clear(`flame-${i}`);
+  const lit = active || (gimmicksOn() && Boolean(hand?.tracked) && photoEffects.get(`flame-${i}`, now) === true);
   if (lit && !st.lit) playSfx("flame-ignite", { volume: 0.8 });   // 火が点いた瞬間
   st.lit = lit;
   let at = null;
@@ -642,9 +699,13 @@ function updateChargeHud() {
   // 操作ガイド：AUTO の時だけ表示し、いま認識している手の形を光らせる
   const guide = $("gesturebox");
   guide.style.display = gadget.kind === "auto" && gimmicksOn() ? "block" : "none";
-  const seen = new Set(gadget.labels.filter(Boolean));
-  if (gadget.ctrls.some(x => x.mode === "charging")) seen.add("open");
-  guide.querySelectorAll("[data-gs]").forEach(el => el.classList.toggle("on", seen.has(el.dataset.gs)));
+  const control = armGesture(selected);
+  $("gestureArmName").textContent = control.name;
+  const seen = new Set(currentLabel.map(label => armGestureLabel(selected, label)).filter(Boolean));
+  guide.querySelectorAll("[data-gs]").forEach(el => {
+    el.hidden = el.dataset.gs !== control.gesture;
+    el.classList.toggle("on", seen.has(el.dataset.gs));
+  });
 }
 
 function updateArm(arm, now) {
@@ -657,9 +718,9 @@ function updateArm(arm, now) {
   const view = armModel.views?.[ARMS.indexOf(arm)];      // GLBが使える時はGLB、それ以外は簡易形状
   arm.g.visible = show && !view;
   view?.setVisible(show);
-  if (!show) { updateHandLabel(ARMS.indexOf(arm), null); updateGadget(arm, null, now); updateFlame(arm, null, now); return; }
+  if (!show) { arm.hand.recovery.reset(); updateHandLabel(ARMS.indexOf(arm), null); updateGadget(arm, null, now); updateFlame(arm, null, now); return; }
 
-  const [sh, el, wr] = js.map(j => conv(j.p));
+  const [sh, el, wr] = js.map(j => conv(j.motion.sample(now, bodyScale * 0.06) ?? j.p));
   // 非有限座標なら描画をスキップ（契約：異常点でモデルを跳ばさない）。
   if (!isFinitePoint(sh) || !isFinitePoint(el) || !isFinitePoint(wr)) return;
   const m = arm.m;
@@ -670,8 +731,8 @@ function updateArm(arm, now) {
   const foreR = arm.fit.fore.value !== null ? arm.fit.fore.value / 2 * BODY_FIT.cover * k : guess * 0.85;
   const base = upperR;
 
-  const hand = view?.hasFingers ? handPose(arm, wr.toArray(), now) : null;
-  updateHandLabel(ARMS.indexOf(arm), hand?.points ?? null);
+  const hand = view?.hasFingers ? handPose(arm, el.toArray(), wr.toArray(), now) : null;
+  updateHandLabel(ARMS.indexOf(arm), hand?.tracked ? hand.points : null);
   const handOffset = updateGadget(arm, { el, wr, thickness: foreR, hand }, now);
   updateFlame(arm, hand, now);
 
@@ -699,7 +760,8 @@ function updateArm(arm, now) {
   const [idxJ, pinJ] = arm.handIds.map(i => joints[i]);
   const handVisOk = (now - idxJ.lastSeen < HOLD_SEC) && (now - pinJ.lastSeen < HOLD_SEC) &&
                     idxJ.vis >= VIS_MIN && pinJ.vis >= VIS_MIN;
-  const ho = handVisOk ? handOrientation(wr, conv(idxJ.p), conv(pinJ.p)) : null; // 手首・指はシーン座標へ
+  const ho = handVisOk ? handOrientation(wr, conv(idxJ.motion.sample(now, bodyScale * 0.06) ?? idxJ.p),
+    conv(pinJ.motion.sample(now, bodyScale * 0.06) ?? pinJ.p)) : null; // 手首・指はシーン座標へ
   if (ho) {
     // forward=手の指す向き、normal=手の甲の法線（ロール）。両者から正規直交基底を作り、手をひねりまで追従させる。
     const fwd = new THREE.Vector3(ho.forward.x, ho.forward.y, ho.forward.z);
@@ -1006,7 +1068,7 @@ let appState = createAppearanceState(DESIGNS, DEMO_PRESETS, "mk1");
 let selected = "mk1", design = DESIGNS.mk1;
 let exp = createExperience(); // カード選択で試着、APPLYで装着演出とアクションを開始
 let purchase = null;          // 仮想購入の画面（#22）。下の「仮想購入」で作る
-function armsShown() { return armDisplayMode(exp) !== 'none'; }
+function armsShown() { return armDisplayMode(exp) !== 'none' || exp.phase === PHASES.EQUIPPING; }
 
 // GLBの腕・ギミックに渡す外観。デザインの値に、いま腕に見せている外観を重ねて返す。
 // armAppearance：試着中はそのデザインの既定値、APPLY後は装着した値。
@@ -1131,6 +1193,10 @@ function cancelEquip() {
 function syncPhaseUI() {
   const action = exp.phase === PHASES.ACTION;
   document.body.classList.toggle("phase-action", action);
+  $("installFx").hidden = exp.phase !== PHASES.EQUIPPING;
+  $("installModules").textContent = [design.name, face.eyeMode !== 'off' ? 'OPTICS' : '',
+    maskSettings.enabled ? MASK_MODELS[maskSettings.model].name : '', face.ears ? 'HEAD UNIT' : ''].filter(Boolean).join(' / ');
+  $("installFx").classList.toggle('has-face', maskSettings.enabled || face.ears || face.eyeMode !== 'off');
   $("back").hidden = !action;
   $("help").hidden = !action;
   if (!action) $("guide").hidden = true;
@@ -1139,6 +1205,7 @@ function syncPhaseUI() {
   renderAppearance(); // 装着状態の表示も appState と exp から描き直す
   if (!action && purchase?.active) purchase.cancel();        // 体験中以外では購入を続けない（#22）
   $("buy").hidden = !action || !!purchase?.active;
+  cameraShop?.setState(exp.phase, camState === "ready");
 }
 $("apply").onclick = () => {
   if (camState !== "ready") { say("カメラの準備ができてから装着してください。"); return; }
@@ -1226,7 +1293,7 @@ function doReset() {
   design = DESIGNS[appState.designId];
   gadget.views?.forEach(v => v.applyAppearance(armLook()));   // ギミックの色もmk1の既定へ（RESETで残さない）
   selected = "mk1"; renderCards(); resetJoints();
-  ARMS.forEach(a => { a.fit.upper.reset(); a.fit.fore.reset(); a.hand.lastSeen = -Infinity; });
+  ARMS.forEach(a => { a.fit.upper.reset(); a.fit.fore.reset(); a.hand.lastSeen = -Infinity; a.hand.recovery.reset(); });
   // 顔・目・耳の設定を初期値へ戻す（画面の入力欄も合わせる）
   face.ears = false; face.earSize = 1; face.earModel = 'classic'; face.earCol = '#1b1f25'; face.eyeMode = "off"; face.eyeCol = "#00e5ff"; face.eyeOp = 0.85;
   face.earLEDCol = '#ff9fc9'; face.earLEDOn = true;
@@ -1309,31 +1376,15 @@ $("earCol").oninput = e => {
 };
 
 /* ---------------- 撮影（PNG保存） #11 ---------------- */
-import { createCaptureController, composeFrame, canvasToPngBlob, makeFileName, downloadBlob } from './capture.js';
+import { createCaptureController, composeFrame, canvasToPngBlob } from './capture.js';
 const shotCanvas = document.createElement("canvas"); shotCanvas.width = W; shotCanvas.height = H;
 const shotCtx = shotCanvas.getContext("2d");
 const capture = createCaptureController({ isReady: () => camState === "ready" && W > 0 && H > 0 });
 // 体験中はパネルが隠れるため、案内はボタン自体にも短く表示する
-const CAPTURE_LABEL = $("capture").textContent;
-let captureMsgTimer = null;
-function captureMsg(t) {
-  say(t);
-  $("capture").textContent = t;
-  clearTimeout(captureMsgTimer);
-  captureMsgTimer = setTimeout(() => { $("capture").textContent = CAPTURE_LABEL; }, 2000);
-}
-$("capture").onclick = () => {
-  if (!capture.request()) { captureMsg(capture.busy ? "保存処理中です" : "カメラの準備ができていません"); return; }
-  $("capture").disabled = true;
-  captureMsg("撮影中...");
-};
-function endCapture() { capture.finish(); $("capture").disabled = camState !== "ready"; }
+function endCapture() { capture.finish(); }
 function cancelCapture() {
   capture.cancel();
-  if (!capture.busy) {
-    $("capture").disabled = camState !== "ready";
-    if (purchaseShot) { purchaseShot.reject(new Error("撮影を取り消しました")); purchaseShot = null; }
-  }
+  if (!capture.busy && purchaseShot) { purchaseShot.reject(new Error("撮影を取り消しました")); purchaseShot = null; }
 }
 // 購入用の撮影（#22）：PNG をダウンロードせずに返す。保存の撮影と同じ合成（video→eyec→gl）を使う
 let purchaseShot = null;
@@ -1346,31 +1397,18 @@ function requestPurchaseShot() {
 // renderer.render の直後に呼ぶ（WebGLの描画内容が消える前に読むため）
 function runCapture() {
   if (!capture.take()) return;
-  const forPurchase = purchaseShot;
+  const pending = purchaseShot;
   purchaseShot = null;
+  if (!pending) { endCapture(); return; }
   if (camState !== "ready") {
-    endCapture();
-    if (forPurchase) forPurchase.reject(new Error("カメラが停止したため撮影しませんでした"));
-    else captureMsg("カメラが停止したため撮影しませんでした");
-    return;
+    endCapture(); pending.reject(new Error("カメラが停止したため撮影しませんでした")); return;
   }
-  try {
-    composeFrame(shotCtx, [video, eyec, glCanvas], W, H);
-  } catch (e) {
+  try { composeFrame(shotCtx, [video, eyec, glCanvas], W, H); }
+  catch (e) {
     console.warn("撮影の合成に失敗:", e.message);
-    if (forPurchase) forPurchase.reject(new Error("撮影に失敗しました。"));
-    else captureMsg("撮影に失敗しました");
-    endCapture();
-    return;
+    pending.reject(new Error("撮影に失敗しました。")); endCapture(); return;
   }
-  if (forPurchase) {
-    canvasToPngBlob(shotCanvas).then(forPurchase.resolve, forPurchase.reject).finally(endCapture);
-    return;
-  }
-  canvasToPngBlob(shotCanvas)
-    .then(blob => { downloadBlob(blob, makeFileName(), { doc: document, urlApi: URL }); captureMsg("ダウンロードを開始しました"); })
-    .catch(e => { console.warn("PNG保存に失敗:", e.message); captureMsg("保存に失敗しました"); })
-    .finally(endCapture);
+  canvasToPngBlob(shotCanvas).then(pending.resolve, pending.reject).finally(endCapture);
 }
 
 /* ---------------- 仮想購入（撮影 → QR 受取） #22 ---------------- */
@@ -1394,7 +1432,8 @@ purchase = createPurchaseFlow({
   unregister: cancelReceipt,
   makeRequestId: newRequestId,
   drawQr,
-  onChange: () => {
+  onChange: (phase) => {
+    photoEffects.setEnabled(phase === 'countdown');
     document.body.classList.toggle("purchasing", purchase?.active ?? false);
     syncPhaseUI();
   },
@@ -1422,43 +1461,98 @@ function updateHud(now) {
 
 /* ---------------- タッチレス操作（指先カーソル） #36 ---------------- */
 // 腕を上げて人差し指で指すとカーソルが出て、ボタンの上で約1秒止めると選ぶ。▲▼の帯の上ではストアの一覧をスクロール。
-// 選択画面：カーソル。体験中：ギミック（両手を上げて1秒でメニュー＝カーソルへ切替）。
+// 選択・体験・撮影・購入の各画面で三指送りとピンチ決定を共通利用する。
 // 仮想購入：カウントダウン中はギミック（写真のポーズ用）、案内・確認・QR の画面ではカーソル。
-import { createHandPointer, createMenuToggle, bothHandsUp, handModes } from './hand-pointer.js';
+import { createHandPointer, handModes } from './hand-pointer.js';
 import { createHandCursor } from './hand-cursor.js';
+import { createShopHands } from './shop-gesture.js';
+import { createInferenceScheduler } from './hand-motion.js';
+import { gestureScope, createGestureNavigation } from './gesture-navigation.js';
 const handPointer = createHandPointer(HAND_POINTER);
-const handMenu = createMenuToggle({ holdSec: HAND_POINTER.menuHoldSec, idleSec: HAND_POINTER.menuIdleSec });
+const shopHands = createShopHands();
+const inferenceScheduler = createInferenceScheduler();
+cameraShop.setState(exp.phase, camState === "ready");
+const pinchTargets = new Map();
 let handMode = { cursor: false, gimmicks: true };
-let handPointing = false;
 // ギミックを動かしてよいか（体験中で、メニュー・購入の画面を手で操作していない時）
 function gimmicksOn() { return armDisplayMode(exp) === 'action' && handMode.gimmicks; }
 const handCursor = createHandCursor({
-  selector: '#panel button, #stage button, #storeIntro button, [data-hand-scroll]',
+  selector: '#panel button, #panel input[type=checkbox], #panel summary, #stage button, #storeIntro button, [data-hand-scroll]',
   scrollSpeed: HAND_POINTER.scrollSpeed,
-  exclude: 'details, #staffConfirm, .tab.locked',     // スタッフ用設定などは手では選ばない
+  exclude: 'details, #staffConfirm, .tab.locked, #shopItems', // 商品一覧では保持選択しない。明示的な「選ぶ」ボタンは代替操作に残す
   dwellSec: HAND_POINTER.dwellSec,
   cooldownSec: HAND_POINTER.cooldownSec,
   onSelect: () => playSfx("assemble-lock", { volume: 0.35, rate: 1.6 }),
 });
+function visitorGestureScope() {
+  return gestureScope({ phase: exp.phase, purchase: purchase?.phase ?? 'idle',
+    intro: !$("storeIntro").hidden, settings: document.body.classList.contains('shop-settings-open'),
+    staff: !$("staffConfirm").hidden, ready: camState === 'ready' });
+}
+function gestureRoot(scope) {
+  if (scope === 'intro') return $("storeIntro");
+  if (scope === 'settings') return $("panel");
+  if (scope?.startsWith('purchase:')) return $("purchase");
+  return scope === 'action' ? $("actionBar") : null;
+}
+function availableGestureControl(item) {
+  return !item.disabled && !item.hidden && !item.closest('[hidden]') && item.getClientRects().length > 0;
+}
+const gestureNavigation = createGestureNavigation({
+  available: availableGestureControl,
+  onChange: (target, index, total) => {
+    $("gestureNav").hidden = !target;
+    if (target) $("gestureNav").textContent = `左手：前へ / 右手：次へ / 親指＋人差し指：決定 ｜ ${index}/${total} ${target.textContent.trim() || target.getAttribute('aria-label') || '選択'} `;
+  },
+});
 function updateHandPointer(result, now) {
-  if (!HAND_POINTER.enabled) { handMode = { cursor: false, gimmicks: true }; return; }
+  if (!HAND_POINTER.enabled) { handMode = { cursor: false, gimmicks: true }; handCursor.clear(); return; }
   const lm = result.landmarks?.[0] ?? null;
-  const state = { phase: exp.phase, purchase: purchase?.phase ?? 'idle', menu: handMenu.active };
-  if (exp.phase !== PHASES.ACTION) handMenu.reset();
-  let progress = 0;
-  if (handModes(state).menuToggle) {
-    ({ active: state.menu, progress } = handMenu.update({ bothUp: bothHandsUp(lm), pointing: handPointing }, now));
-  } else state.menu = handMenu.active;
-  handMode = handModes(state);
-  // メニューの案内：両手を上げている途中の進み具合と、メニュー中であること
-  const hint = $("handMenu");
-  hint.hidden = !(handModes(state).menuToggle && (state.menu || progress > 0));
-  hint.textContent = state.menu ? "MENU MODE｜指でボタンを選べます（両手を上げるとギミックに戻ります）"
-    : `両手を上げたまま… ${Math.round(progress * 100)}%`;
-  if (!handMode.cursor) { handPointing = false; handPointer.reset(); handCursor.update(null, now); return; }
-  const point = handPointer.update(lm, now);
-  handPointing = Boolean(point);
-  handCursor.update(point, now);
+  handMode = handModes({ phase: exp.phase, purchase: purchase?.phase ?? 'idle' });
+  $("handMenu").hidden = true;
+  if (!visitorGestureScope() && !handMode.cursor) { handPointer.reset(); handCursor.clear(); return; }
+  // HandLandmarkerが使える間は画面を問わず同じ指先カーソルを使う。
+  if (!handLm) {
+    const point = handPointer.update(lm, now);
+    handCursor.setPoint(lm ? point : null, now, `pose-${point?.hand}`);
+  }
+}
+
+function updateGestureInput({ hands, labels, diagnostics }, now) {
+  const scope = visitorGestureScope();
+  const enabled = Boolean(scope) && HAND_POINTER.enabled;
+  const root = gestureRoot(scope);
+  if (enabled && root) gestureNavigation.sync(scope, [...root.querySelectorAll('button, input[type=checkbox], summary')]);
+  else gestureNavigation.clear();
+  const result = shopHands.update(hands, now, W / H, enabled, labels);
+  const visible = new Set(result.tracks.map(t => t.id));
+  for (const id of pinchTargets.keys()) if (!visible.has(id)) pinchTargets.delete(id);
+  for (const track of result.tracks) {
+    if (track.state === 'pinch') {
+      if (!pinchTargets.has(track.id)) pinchTargets.set(track.id, handCursor.targetAt(track.pointer));
+    } else pinchTargets.delete(track.id);
+  }
+  handCursor.setGesture(enabled ? result.primary : null, now);
+  if (!enabled) return;
+  if (result.primary) handCursor.setPoint(result.primary.pointer, now, `gesture-${result.primary.id}`, false);
+  if (scope !== 'shop') {
+    for (const event of result.events) {
+      if (visitorGestureScope() !== scope) break; // モーダルが切り替わった後のイベントは次画面へ送らない
+      if (event.event === 'browse-left') gestureNavigation.move(-1);
+      else if (event.event === 'browse-right') gestureNavigation.move(1);
+      else if (event.event === 'select') gestureNavigation.select(pinchTargets.get(event.id));
+    }
+    cameraShop.updateGesture({ ...(result.primary ?? { progress: 0, state: 'lost' }), event: null }, null,
+      now, result.primary?.sample, result.tracks, diagnostics);
+    return;
+  }
+  if (result.events.length) {
+    for (const event of result.events) cameraShop.updateGesture(event, pinchTargets.get(event.id), now, event.sample, result.tracks, diagnostics);
+  } else {
+    const state = !handLm ? handLmLoading ? 'loading' : 'unavailable' : 'lost';
+    const gesture = result.primary ?? { event: null, progress: 0, state };
+    cameraShop.updateGesture({ ...gesture, event: null }, null, now, result.primary?.sample, result.tracks, diagnostics);
+  }
 }
 
 /* ---------------- カメラの状態に応じた処理（#20） ---------------- */
@@ -1476,6 +1570,7 @@ const CAM_MESSAGES = {
 // 映像サイズが決まった時に、サイズに依存するものをすべて揃える（W/H を固定のまま復帰しない）
 function applyVideoSize(w, h) {
   W = w; H = h;
+  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
   skelCanvas.width = W; skelCanvas.height = H;
   eyec.width = W; eyec.height = H;
   shotCanvas.width = W; shotCanvas.height = H;
@@ -1485,14 +1580,18 @@ function applyVideoSize(w, h) {
   bodyScale = 0.2 * W;
   hairTracker.reset();
   resetJoints();
-  ARMS.forEach(a => { a.fit.upper.reset(); a.fit.fore.reset(); a.hand.lastSeen = -Infinity; });
+  ARMS.forEach(a => { a.fit.upper.reset(); a.fit.fore.reset(); a.hand.lastSeen = -Infinity; a.hand.recovery.reset(); });
   face.lastSeen = -Infinity;
   lastVideoTime = -1; lastFrame = null;
+  inferenceScheduler.reset();
   $("camres").textContent = `WEBCAM (${W}×${H})`;
 }
 
 // 切断・失敗の時に、古い表示を残さない
 function enterCameraLoss() {
+  torsoDepth.visible = false;
+  ARMS.forEach(a => a.hand.recovery.reset());
+  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
   cancelEquip();
   cancelCapture();
   ARMS.forEach(a => { a.g.visible = false; a.state = "lost"; });
@@ -1516,7 +1615,8 @@ function enterCameraLoss() {
   if (exp.phase === PHASES.ACTION) exp = reduceExperience(exp, { type: EVENTS.BACK });
   else if (exp.phase === PHASES.EQUIPPING) exp = reduceExperience(exp, { type: EVENTS.RESET });
   // 手のカーソル（#36）も消す（映像が止まると、最後の位置のまま画面に残るため）
-  handPointer.reset(); handMenu.reset(); handPointing = false; handCursor.update(null, 0); $("handMenu").hidden = true;
+  handPointer.reset(); gestureNavigation.clear(); shopHands.reset(); inferenceScheduler.reset(); pinchTargets.clear();
+  handCursor.clear(); $("handMenu").hidden = true;
   syncPhaseUI();
 }
 
@@ -1529,8 +1629,8 @@ function setCamPanel(show, text = "") {
 function onCameraChange({ state, reason, width, height }) {
   camState = state;
   syncPhaseUI();
-  $("capture").disabled = state !== "ready";
   if (state === "ready") {
+    ensureHandLandmarker(); // 腕を装着する前からショップの三指送り・ピンチ選択を検出する
     applyVideoSize(width, height);
     $("camdot").className = "on";
     $("cam").textContent = "ONLINE"; $("cam").className = "ok";
@@ -1556,20 +1656,50 @@ function onCameraChange({ state, reason, width, height }) {
 let lastVideoTime = -1, frames = 0, fps = 0, fpsStart = performance.now(), inferMs = 0, lastFrame = null;
 
 function loop() {
-  if (camState === "ready" && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    const t0 = performance.now();
-    const result = landmarker.detectForVideo(video, t0);
+  const t0 = performance.now(), now = t0 / 1000;
+  frameDt = lastFrame === null ? 1 / 60 : Math.min(0.1, Math.max(0.001, now - lastFrame));
+  lastFrame = now;
+  if (camState === "ready") {
+    const job = inferenceScheduler.next(video.currentTime, now, {
+      pose: true,
+      hands: Boolean(handLm) && (Boolean(visitorGestureScope()) || (armsShown() && armModel.views?.some(v => v.hasFingers))),
+      face: face.ears || face.eyeMode !== "off" || maskSettings.enabled,
+    });
+    // 重い推論を別々の描画フレームへ分散する。どのモデルも同じ動画フレームを二度処理しない。
+    if (job === 'pose') {
+      lastVideoTime = video.currentTime;
+      const detected = landmarker.detectForVideo(video, t0);
+      const ownerIndex = participantGuard.update(detected.landmarks ?? [], now, W / H);
+      const currentPose = detected.landmarks?.[ownerIndex] ?? null;
+      if (currentPose) { participantPose = currentPose; participantAt = now; }
+      else if (now - participantAt > 0.2) participantPose = null;
+      const ownerMask = detected.segmentationMasks?.[ownerIndex];
+      (detected.segmentationMasks ?? []).forEach((mask, i) => { if (i !== ownerIndex) mask.close(); });
+      const result = { landmarks: currentPose ? [currentPose] : [],
+        segmentationMasks: ownerMask ? [ownerMask] : [] };
+      document.getElementById('shopParticipantState').textContent = participantPose
+        ? 'PLAYER LOCKED / 01' : '中央の体験者を確認中';
+      if (!participantPose) { shopHands.reset(); pinchTargets.clear(); handCursor.clear(); handPointer.reset(); }
+      processFrame(result, now);
+      updateHandPointer(result, now);
+      processBodyFit(result);
+      if (!handLm) updateGestureInput({ hands: [], labels: [] }, now);
+    } else if (job === 'hands') {
+      updateGestureInput(processHands(t0, now), now);
+    } else if (job === 'face') {
+      processFace(faceLm.detectForVideo(video, t0), now);
+    }
     inferMs = performance.now() - t0;
-    const now = t0 / 1000;
-
-    processFrame(result, now);
-    updateHandPointer(result, now);
-    processBodyFit(result);
-    processHands(t0, now);
-    if (face.ears || face.eyeMode !== "off" || maskSettings.enabled) processFace(faceLm.detectForVideo(video, t0), now); // 顔検出は必要な時のみ実行
-    frameDt = lastFrame === null ? 1 / 30 : Math.min(0.1, Math.max(0.001, now - lastFrame));
-    lastFrame = now;
+    // 描画・装着アニメーションはカメラの新規フレームや推論の頻度を待たない。
+    if (exp.phase === PHASES.EQUIPPING && now - face.lastSeen < 0.2) {
+      const l = fp[234].p, r = fp[454].p, top = fp[10].p, chin = fp[152].p;
+      const scan = $("installFx");
+      scan.style.setProperty('--scan-x', `${(1 - (l.x + r.x) / 2 / W) * 100}%`);
+      scan.style.setProperty('--scan-y', `${(top.y + chin.y) / 2 / H * 100}%`);
+      scan.style.setProperty('--scan-width', `${Math.abs(l.x - r.x) / W * 135}%`);
+      scan.style.setProperty('--scan-height', `${Math.abs(top.y - chin.y) / H * 135}%`);
+    }
+    updateBodyOcclusion(now);
     ARMS.forEach(a => updateArm(a, now));
     updateAssembly(now);
     updateChargeHud();
@@ -1585,6 +1715,7 @@ function loop() {
   if (camState === "ready" && roomEnv.update()) matchLighting(key, roomEnv.ambient, 0.25);
   bloom.render(scene, camera);
   runCapture();                                               // 描画（ブルーム込み）の直後に撮影する（#11）
+  handCursor.render(performance.now() / 1000);
   requestAnimationFrame(loop);
 }
 $("camRetry").onclick = () => cam.retry();

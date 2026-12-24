@@ -3,7 +3,9 @@
 // 判定（位置・平滑化・ドウェル）は hand-pointer.js。マウス操作はこれまで通り使える。
 // スクロール：data-hand-scroll="up|down" の帯（data-hand-scroll-target で対象の一覧を指定）の上では、
 // 待たずにその一覧をスクロールする。帯はカーソルが出ている時（body.hand-pointer-on）だけ、スクロールできる方向に表示する。
+import { createGestureFeedback } from './gesture-feedback.js';
 import { createDwell } from './hand-pointer.js';
+import { createCursorMotion } from './hand-motion.js';
 
 const RING = 2 * Math.PI * 26;   // リングの円周（半径 26）
 
@@ -16,6 +18,9 @@ export function createHandCursor({
   onSelect = () => {},
 } = {}) {
   const dwell = createDwell({ dwellSec, cooldownSec });
+  const motion = createCursorMotion();
+  const feedback = createGestureFeedback();
+  let inputOwner = null, dwellAllowed = true;
   const el = doc.createElement('div');
   el.className = 'hand-cursor';
   el.hidden = true;
@@ -26,7 +31,8 @@ export function createHandCursor({
   doc.body.appendChild(el);
   const fill = el.querySelector('.hc-fill');
   let hovered = null, enabled = true, lastNow = null;
-  const scrollBars = () => [...doc.querySelectorAll('[data-hand-scroll]')];
+  const bars = [...doc.querySelectorAll('[data-hand-scroll]')];
+  const scrollBars = () => bars;
   const scrollTarget = (bar) => doc.querySelector(bar.dataset.handScrollTarget);
   // 帯を、スクロールできる方向だけ表示する
   function refreshScrollBars() {
@@ -60,9 +66,9 @@ export function createHandCursor({
     fill.setAttribute('stroke-dashoffset', String(RING));
   }
 
-  return {
+  const api = {
     // point：{ x, y }（画面に対する 0〜1）か null。毎フレーム呼ぶ
-    update(point, now) {
+    update(point, now, interactive = true) {
       if (!enabled || !point) { hide(); return null; }
       const px = point.x * win.innerWidth, py = point.y * win.innerHeight;
       const dt = lastNow === null ? 0 : Math.min(0.1, Math.max(0, now - lastNow));
@@ -71,7 +77,7 @@ export function createHandCursor({
       doc.body.classList.add('hand-pointer-on');
       refreshScrollBars();
       el.style.transform = `translate(${px}px, ${py}px)`;
-      const t = targetAt(px, py);
+      const t = interactive ? targetAt(px, py) : null;
       setHover(t);
       // スクロールの帯の上では、選ぶ代わりにスクロールする（待たない）
       if (t?.dataset.handScroll) {
@@ -93,5 +99,25 @@ export function createHandCursor({
     },
     setEnabled(v) { enabled = Boolean(v); if (!enabled) hide(); },
     get element() { return el; },
+  };
+  return {
+    ...api,
+    // 推論時は目標位置だけを受け取り、描画はrequestAnimationFrame側から呼ぶ。
+    setPoint(point, now, owner = null, allowDwell = true) {
+      dwellAllowed = allowDwell;
+      if (owner !== inputOwner) { dwell.reset(); setHover(null); inputOwner = owner; }
+      if (point) motion.set(point, now, owner);
+    },
+    setGesture(track, now) { feedback.set(track, now); },
+    render(now) {
+      const target = api.update(motion.get(now), now, motion.fresh(now) && dwellAllowed);
+      const status = dwellAllowed ? null : feedback.get(now);
+      el.dataset.gesture = status?.state ?? '';
+      el.dataset.label = status?.label ?? '';
+      if (status && !el.hidden) fill.setAttribute('stroke-dashoffset', String(RING * (1 - status.progress)));
+      return target;
+    },
+    clear() { feedback.reset(); el.dataset.label = ''; el.dataset.gesture = ''; motion.reset(); inputOwner = null; dwellAllowed = true; hide(); },
+    targetAt(point) { return point ? targetAt(point.x * win.innerWidth, point.y * win.innerHeight) : null; },
   };
 }

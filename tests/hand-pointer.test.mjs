@@ -140,12 +140,29 @@ test('メニュー切替：カーソルを使わないまま時間がたつと�
 test('モード：選択画面はカーソル、体験中はギミック、メニュー中はカーソル、購入は画面に合わせる', () => {
   assert.deepEqual(handModes({ phase: 'select' }), { cursor: true, gimmicks: false, menuToggle: false });
   assert.deepEqual(handModes({ phase: 'equipping' }), { cursor: false, gimmicks: false, menuToggle: false });
-  assert.deepEqual(handModes({ phase: 'action' }), { cursor: false, gimmicks: true, menuToggle: true });
-  assert.deepEqual(handModes({ phase: 'action', menu: true }), { cursor: true, gimmicks: false, menuToggle: true });
+  assert.deepEqual(handModes({ phase: 'action' }), { cursor: true, gimmicks: true, menuToggle: false });
+  assert.deepEqual(handModes({ phase: 'action', menu: true }), { cursor: true, gimmicks: false, menuToggle: false });
   // 購入：カウントダウン中はギミックでポーズ、確認などの画面はカーソル、準備中は何もしない
   assert.deepEqual(handModes({ phase: 'action', purchase: 'countdown', menu: true }), { cursor: false, gimmicks: true, menuToggle: false });
   for (const p of ['notice', 'preview', 'qr', 'error']) {
     assert.deepEqual(handModes({ phase: 'action', purchase: p }), { cursor: true, gimmicks: false, menuToggle: false }, p);
   }
   assert.deepEqual(handModes({ phase: 'action', purchase: 'confirming' }), { cursor: false, gimmicks: false, menuToggle: false });
+});
+
+
+const { createGestureFeedback } = await import('../project-chrome/js/gesture-feedback.js');
+test('ジェスチャーゲージは保持進行・完了・解除待ちを示し、古い入力や別の手へ引き継がない', () => {
+  const feedback = createGestureFeedback();
+  feedback.set({ id: 1, state: 'pinch', progress: 0.5 }, 1);
+  assert.deepEqual(feedback.get(1.05), { progress: 0.5, label: '決定中', state: 'pinch' });
+  feedback.set({ id: 1, state: 'pinch', event: 'select', progress: 1 }, 1.1);
+  assert.equal(feedback.get(1.15).state, 'done');
+  feedback.set({ id: 1, state: 'release', progress: 0 }, 1.2);
+  assert.equal(feedback.get(1.25).progress, 1);
+  assert.equal(feedback.get(1.35).label, '指を離す');
+  feedback.set({ id: 2, state: 'ready', progress: 0 }, 1.3);
+  assert.equal(feedback.get(1.31).state, 'ready');
+  assert.equal(feedback.get(1.6), null);
+  feedback.reset(); assert.equal(feedback.get(1.31), null);
 });

@@ -160,12 +160,38 @@ function makeFirePlane(swap, flip) {
 
 // 炎を作る。variant：'fire'（指先の火）/ 'blue'（ロケットの噴射）
 // update(dt, origin, scale, up)：origin＝炎の付け根 [x,y,z]（null で消していく）、scale＝炎の幅（ピクセル）、up＝炎の向き
-export function createFlame({ variant = 'fire', light = true, embers = 40, smoke = 10 } = {}) {
+export function createFlame({ variant = 'fire', light = true, embers = 40, smoke = 10, dramatic = false } = {}) {
   const swap = variant === 'blue' ? 1 : 0;
   const group = new THREE.Group();
   const planes = [makeFirePlane(swap, 0), makeFirePlane(swap, 1)].map(markGlow);
   const offsets = [Math.random() * 64, Math.random() * 64];
   group.add(...planes);
+  // 根元の柔らかい発光と、炎を包む軌道。通常の炎には追加しない。
+  const halo = dramatic ? markGlow(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    uniforms: { level: { value: 0 }, color: { value: new THREE.Color(variant === 'blue' ? 0x469dff : 0xff4b20) } },
+    vertexShader: FIRE_VERT,
+    fragmentShader: /* glsl */`
+      uniform float level; uniform vec3 color; varying vec2 vUv;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0; float r = length(p);
+        float glow = exp(-r * r * 5.0) * (1.0 - smoothstep(0.5, 1.0, r));
+        gl_FragColor = vec4(color * glow * level * 0.4, 1.0);
+        #include <colorspace_fragment>
+        ${LIGHT_ALPHA}
+      }`,
+    transparent: true, depthWrite: false, depthTest: false, ...ADD_LIGHT,
+  }))) : null;
+  const coronaGeo = dramatic ? new THREE.BufferGeometry() : null;
+  const coronaPos = dramatic ? new Float32Array(48 * 6) : null;
+  const coronaCol = dramatic ? new Float32Array(48 * 6) : null;
+  const coronaMat = dramatic ? lightLinesMaterial() : null;
+  const corona = dramatic ? markGlow(new THREE.LineSegments(coronaGeo, coronaMat)) : null;
+  if (halo) { halo.renderOrder = 8; halo.visible = false; group.add(halo); }
+  if (corona) {
+    coronaGeo.setAttribute('position', new THREE.BufferAttribute(coronaPos, 3));
+    coronaGeo.setAttribute('color', new THREE.BufferAttribute(coronaCol, 3));
+    corona.frustumCulled = false; corona.renderOrder = 11; corona.visible = false; group.add(corona);
+  }
 
 
   // 火の粉
@@ -213,7 +239,7 @@ export function createFlame({ variant = 'fire', light = true, embers = 40, smoke
       if (on) { last.fromArray(origin); lastScale = scale; upV.fromArray(up).normalize(); }
       const high = fx.quality === 'high';
       const visible = level > 0.02;
-      const w = lastScale * 3 * (0.6 + 0.4 * level);
+      const w = lastScale * (dramatic ? 3.8 : 3) * (0.6 + 0.4 * level);
       const angle = Math.atan2(-upV.x, upV.y);            // 画面の中で炎を up の向きに回す
       side.set(upV.y, -upV.x, 0);
       planes.forEach((p, i) => {
@@ -222,13 +248,33 @@ export function createFlame({ variant = 'fire', light = true, embers = 40, smoke
         p.position.z += 4 + i;
         p.rotation.set(0, 0, angle);
         const flick = 1 + 0.06 * Math.sin(time * 23 + i * 2) + 0.04 * Math.sin(time * 37 + i);
-        p.scale.set(w * (i ? 0.85 : 1), w * flick * (i ? 0.9 : 1), 1);
+        p.scale.set(w * (i ? 0.85 : 1), w * flick * (i ? 0.9 : 1) * (dramatic ? 1.2 : 1), 1);
         p.material.uniforms.frame.value = time * FIRE_FLIPBOOK.fps + offsets[i];
         p.material.uniforms.intensity.value = level * (i ? 0.4 : 0.85);
       });
+      if (halo) {
+        halo.visible = visible; halo.position.copy(last).addScaledVector(upV, w * 0.35);
+        halo.position.z += 3; halo.scale.setScalar(w * 2.5); halo.material.uniforms.level.value = level;
+      }
+      if (corona) {
+        corona.visible = visible && high;
+        for (let i = 0; i < 48; i++) {
+          const band = Math.floor(i / 24), step = i % 24;
+          for (let end = 0; end < 2; end++) {
+            const a = (step + end) / 24 * Math.PI * 2 + time * (band ? -1.2 : 1.0);
+            const radius = w * (0.28 + band * 0.13), along = w * (0.2 + band * 0.45);
+            const index = i * 6 + end * 3;
+            coronaPos.set([last.x + side.x * Math.cos(a) * radius + upV.x * (along + Math.sin(a) * radius * 0.3),
+              last.y + side.y * Math.cos(a) * radius + upV.y * (along + Math.sin(a) * radius * 0.3), last.z + 7], index);
+            const fade = level * (0.1 + 0.6 * Math.pow(Math.max(0, Math.sin(a * 2 + time)), 4));
+            coronaCol.set([emberColor.r * fade, emberColor.g * fade, emberColor.b * fade], index);
+          }
+        }
+        coronaGeo.attributes.position.needsUpdate = true; coronaGeo.attributes.color.needsUpdate = true;
+      }
       // 火の粉：炎の中から舞い上がる
       if (on && embers) {
-        emberAcc += dt * 26;
+        emberAcc += dt * (dramatic ? 52 : 26);
         while (emberAcc >= 1) {
           emberAcc -= 1;
           const i = nextEmber++ % embers;
@@ -288,6 +334,8 @@ export function createFlame({ variant = 'fire', light = true, embers = 40, smoke
     // 映像が止まった時などに即座に消す（フェードさせない）。次の update で必要になれば再び点く
     reset() {
       level = 0;
+      if (halo) halo.visible = false;
+      if (corona) corona.visible = false;
       planes.forEach((p) => { p.visible = false; });
       for (let i = 0; i < embers; i++) { eLife[i] = 0; ePos[i * 3 + 2] = -1e5; }
       eGeo.attributes.position.needsUpdate = true;
@@ -297,6 +345,7 @@ export function createFlame({ variant = 'fire', light = true, embers = 40, smoke
     dispose() {
       planes.forEach((p) => { p.geometry.dispose(); p.material.dispose(); });
       eGeo.dispose(); eMat.dispose();
+      halo?.geometry.dispose(); halo?.material.dispose(); coronaGeo?.dispose(); coronaMat?.dispose();
       puffs.forEach((p) => p.material.dispose());
     },
   };

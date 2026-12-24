@@ -139,5 +139,5 @@ export function handModes({ phase, purchase = 'idle', menu = false }) {
   // 購入中：カウントダウンの間はギミックでポーズ、案内・確認・QR・エラーの画面ではカーソル
   if (purchase === 'countdown') return { cursor: false, gimmicks: true, menuToggle: false };
   if (purchase !== 'idle') return { cursor: purchase !== 'confirming', gimmicks: false, menuToggle: false };
-  return { cursor: menu, gimmicks: !menu, menuToggle: true };
+  return { cursor: true, gimmicks: !menu, menuToggle: false };
 }

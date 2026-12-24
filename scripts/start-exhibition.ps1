@@ -187,7 +187,7 @@ if (-not $mode) {
   if ($py.Best) {
     $mode = 'python'; $runtime = $py.Best
     Write-Ok "Python $($runtime.Version)（$($runtime.Exe)）"
-    Write-Note 'Python で起動するため、仮想購入の QR 受取は使えません（写真のPC保存は使えます）。'
+    Write-Note 'Python で起動するため、仮想購入の QR 受取は使えません（写真の確認までは使えます）。'
   } else {
     Write-Fail '作品を起動するための Node.js（推奨）または Python 3 が見つかりません。'
     if ($py.All.Count -gt 0) {

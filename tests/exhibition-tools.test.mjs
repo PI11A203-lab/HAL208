@@ -49,14 +49,14 @@ test('運用ガイドの操作名・キーが実装に存在する', async () =>
   // 受取ページ（スマホ側）は serve.mjs が返すので、その文言も画面の一部として扱う
   const screens = html + await read('scripts/receipt-server.mjs');
   const client = await read('project-chrome/js/receipt-client.js') + await read('scripts/receipt-server.mjs');
-  const labels = ['SKIP SEQUENCE', '装着して体験する', '? GUIDE', '写真を撮る', '← BACK TO SELECT', 'RESET',
+  const labels = ['SKIP SEQUENCE', '装着して体験する', '? GUIDE', '撮影へ進む', '← BACK TO SELECT', 'RESET',
     'スタッフ用設定 / SYSTEM', 'Volume', 'Effects quality', 'Room reflections', '計測情報を表示', 'ARM CONTROL',
-    'MASK', '🛒 この装備を購入（体験）', '撮影へ進む', 'この写真で購入', '撮り直す', 'やめる', '画像を保存'];
+    'MASK', 'この装備を購入（体験）', '撮影へ進む', 'この写真で購入', '撮り直す', 'やめる', '画像を保存'];
   for (const label of labels) {
     assert.ok(doc.includes(label), `ガイドに「${label}」がありません`);
     assert.ok(screens.includes(label), `画面に「${label}」がありません。ガイドを更新してください`);
   }
-  for (const gesture of ['FLAME', 'PLASMA', 'NET', 'HOOK', 'FIST']) {
+  for (const gesture of ['FLAME', 'NET', 'ROCKET FIST']) {
     assert.match(html, new RegExp(`<em>${gesture}</em>`), `ARM CONTROL に ${gesture} がありません`);
     assert.ok(doc.includes(gesture), `ガイドに ${gesture} がありません`);
   }

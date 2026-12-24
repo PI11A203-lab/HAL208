@@ -7,6 +7,7 @@
 <!-- Project Chrome 試作版（フェーズ5）：Webカメラで体を追跡し、サイバネティックな腕・猫耳・目のエフェクトを重ねて表示します。映像はこのPC内だけで処理されます。 -->
 <link rel="stylesheet" href="./css/style.css">
 <link rel="stylesheet" href="./css/exhibition.css?v=33-develop-merge">
+<link rel="stylesheet" href="./css/camera-shop.css">
 
 <script type="importmap">
 { "imports": {
@@ -43,6 +44,7 @@
     <canvas id="eyec"></canvas>
     <canvas id="gl"></canvas>
     <canvas id="skel"></canvas>
+    <p id="shopBootState" class="shop-boot-state" role="status">追跡モデルを準備しています…</p>
     <div id="hud">
       <div id="confbox">TRACKING CONFIDENCE
         <div class="big"><span id="conf">0%</span></div><div class="bar"><i id="confbar"></i></div>
@@ -50,17 +52,33 @@
       <div class="lbl" id="lbl0"></div><div class="lbl" id="lbl1"></div><div class="lbl" id="lbl2"></div>
       <div id="chargebox">CHARGE <b id="chargeval">0%</b><div class="bar"><i id="chargebar"></i></div></div>
       <div id="assemblybox"></div>
-      <div id="gesturebox"><b>ARM CONTROL</b>
-        <div data-gs="point"><span>☝️</span>人差し指だけを上へ立てる<em>FLAME</em></div>
-        <div data-gs="open"><span>✋</span>腕を上げて手を開く → 握る<em>PLASMA</em></div>
-        <div data-gs="spider"><span>🤟</span>人差し指と小指を立てる<em>NET</em></div>
-        <div data-gs="pistol"><span>👉</span>人差し指を横に向け親指を立てる<em>HOOK</em></div>
-        <div data-gs="fist"><span>👊</span>拳で腕を勢いよく伸ばす<em>FIST</em></div>
-        <div data-gs="menu"><span>🙌</span>両手を上げて1秒 → 指でボタン操作<em>MENU</em></div>
+      <div id="installFx" hidden aria-hidden="true">
+        <div class="install-scan"><i></i><span>FACIAL MODULE / SYNC</span></div>
+        <div class="install-readout"><b>INSTALLING MODIFICATIONS</b><span id="installModules"></span><i></i></div>
+      </div>
+      <div id="gesturebox" aria-label="装備中の腕の操作ガイド"><b>ARM CONTROL <small id="gestureArmName">MK-I</small></b>
+        <div data-gs="spider"><span class="gesture-graphic"><img src="./assets/icons/gesture-net.svg" alt="人差し指と小指を伸ばした手"></span><span class="gesture-copy"><em>NET</em><strong>人差し指と小指を立てる</strong><small>そのまま少し保つとネットを発射</small></span></div>
+        <div data-gs="point" hidden><span class="gesture-graphic"><img src="./assets/icons/gesture-flame.svg" alt="人差し指だけを上へ伸ばした手"></span><span class="gesture-copy"><em>FLAME</em><strong>人差し指を上へ立てる</strong><small>ほかの指を曲げて保つと指先に点火</small></span></div>
+        <div data-gs="fist" hidden><span class="gesture-graphic"><img src="./assets/icons/gesture-fist.svg" alt="握った拳を前へ伸ばす動作"></span><span class="gesture-copy"><em>ROCKET FIST</em><strong>拳を握って前へパンチ</strong><small>肘を曲げてから、勢いよく伸ばす</small></span></div>
+        <p class="gesture-menu-note">左手：前へ / 右手：次へ / 親指＋人差し指：決定</p>
       </div>
       <div id="handMenu" hidden></div>
       <div id="pill" class="bad"><i></i>TRACKING <b id="trk">LOST</b></div>
     </div>
+    <section id="gestureShop" class="gesture-shop" aria-label="ジェスチャーでパーツを選択">
+      <div class="shop-heading"><span><i></i> SPATIAL STORE <small id="shopParticipantState" role="status">中央の体験者を確認中</small></span><button id="shopSettings" type="button" aria-controls="panel" aria-expanded="false">調整・設定 <span aria-hidden="true">↗</span></button></div>
+      <nav class="shop-categories" aria-label="パーツカテゴリー">
+        <button type="button" data-shop-category="arms" aria-pressed="true"><small>01</small> ARMS</button>
+        <button type="button" data-shop-category="eyes" aria-pressed="false"><small>02</small> EYES</button>
+        <button type="button" data-shop-category="mask" aria-pressed="false"><small>03</small> MASK</button>
+        <button type="button" data-shop-category="head" aria-pressed="false"><small>04</small> HEAD</button>
+      </nav>
+      <div class="shop-dock">
+        <div class="shop-current"><span>CHOOSE YOUR NEXT SELF.</span><strong id="shopName">PARTS TERMINAL</strong><small id="shopCount">01 / 03</small></div>
+        <div class="shop-carousel"><button id="shopPrev" type="button" aria-label="前のパーツ">‹</button><div id="shopItems" role="group" aria-label="パーツ一覧"></div><button id="shopNext" type="button" aria-label="次のパーツ">›</button></div>
+        <div class="shop-bottom"><div class="shop-gesture-hint"><div id="shopPinchProgress" aria-hidden="true">◎</div><div><span>3-FINGER <i>← L / R →</i> <b>INDEX PINCH：選択</b></span><p id="shopGestureStatus" role="status">親指・中指・薬指を合わせる：左手で前へ / 右手で次へ</p></div></div><div class="shop-actions"><button id="shopReset" type="button" aria-label="装備をリセット">↺</button><button id="shopChoose" type="button">このパーツを選ぶ</button><button id="shopInstall" type="button">装着して体験する <span aria-hidden="true">↗</span></button></div></div>
+      </div>
+    </section>
     <div id="camPanel" class="cam-panel" hidden>
       <p id="camMsg"></p>
       <button id="camRetry" type="button">再試行</button>
@@ -74,8 +92,7 @@
         </ul>
       </div>
       <div class="actionBtns">
-        <button id="buy" hidden>🛒 この装備を購入（体験）</button>
-        <button id="capture" title="装備をつけた映像をPNGで保存">写真を撮る</button>
+        <button id="buy" hidden>この装備を購入（体験）</button>
         <button id="back" hidden>← BACK TO SELECT</button>
         <button id="help" hidden>? GUIDE</button>
       </div>
@@ -104,11 +121,11 @@
         <div class="pBtns"><button id="pDone" type="button" class="pMain">終了</button></div>
       </div>
       <div class="pBox pErr" id="pError" hidden>
-        <b>うまくいきませんでした</b>
-        <p id="pErrorMsg"></p>
+        <b>うまくいきませんでした</b><p id="pErrorMsg"></p>
         <div class="pBtns"><button id="pErrorClose" type="button">閉じる</button></div>
       </div>
     </div>
+    <div id="gestureNav" role="status" hidden></div>
     <div id="staffConfirm" hidden>
       <b>スタッフ用リセット</b>
       <p>Enterで実行 / Escで取り消し</p>
@@ -119,6 +136,8 @@
   <p class="camera-footnote">カメラの前に立ち、右のストアからパーツを選んでください。<span>VIRTUAL STORE / 実際の決済は発生しません。</span></p>
   </div>
   <aside id="panel">
+    <button id="shopSettingsClose" type="button">設定を閉じる ×</button>
+    <details><summary>ジェスチャー入力の確認</summary><output id="shopInputDebug">手の検出を待っています</output></details>
     <div class="store-caption"><span><i></i> PARTS TERMINAL</span><span>COLLECTION / 01</span></div>
     <h2>CHOOSE YOUR<br><strong>NEXT SELF.</strong><span class="heading-cross" aria-hidden="true">+</span></h2>
     <p class="store-help">パーツを選ぶと、映像で試着できます。</p>

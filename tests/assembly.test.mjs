@@ -49,3 +49,9 @@ test('効果音のファイルがすべてあり、ローカルのファイル�
   for (const name of Object.keys(SFX.gain)) assert.ok(name in SFX.files, `gain の ${name} がファイル一覧にない`);
   assert.ok(total < 1024 * 1024, '効果音は合計 1 MB 未満');
 });
+
+
+test('展示の装着演出は順序を維持して1秒以内に終了する', () => {
+  assert.ok(assemblyDuration() <= 1);
+  assert.equal(stageProgress(assemblyDuration(), 3), 1);
+});
