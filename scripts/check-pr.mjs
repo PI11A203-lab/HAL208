@@ -12,13 +12,13 @@ export function validateBranch(pr) {
     }
     return [];
   }
-  if (base === 'develop') {
+  if (base === 'develop' || base === 'develop.v2') {
     if (!/^(feat|feature|fix|docs|refactor|test|chore)\/[a-z0-9][a-z0-9-]*$/.test(head ?? '')) {
-      return ['developへのPRはfeat/12-title-screen等の作業ブランチから作成してください。'];
+      return [`${base}へのPRはfeat/12-title-screen等の作業ブランチから作成してください。`];
     }
     return [];
   }
-  return ['PR先はdevelop、最終確認時のみmainにしてください。'];
+  return ['PR先はdevelopまたはdevelop.v2、最終確認時のみmainにしてください。'];
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

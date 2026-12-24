@@ -91,3 +91,10 @@ CDNやモデル配信先への疎通も必須テストにせず、外部サー�
 ローカルWindows・Node.js 20.19.5でlintと12件の自動テストを確認しました。
 GitHubへの追加、Actionsの実行、Linux・Node.js 22での実行、Rulesetの適用、カメラを使う画面確認は未実施です。
 アップロード後、Actionsの結果を確認してから必須checkに登録してください。
+
+
+## develop.v2 の検証
+
+ユーザーが指定する試作統合先 `develop.v2` のPR・pushでも、同じpolicy・quality検査を実行します。
+作業ブランチ名の制約はdevelopと共通です。通常作業先は引き続きdevelopで、main向けPRは同じrepoのdevelopからのみ許可します。
+この設定はGitHubのブランチ保護・承認・マージ権限を変更しません。
