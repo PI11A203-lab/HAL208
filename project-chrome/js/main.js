@@ -37,7 +37,7 @@ const skelCanvas = document.getElementById("skel");
 const skelCtx = skelCanvas.getContext("2d");
 const info = document.getElementById("info");
 const loadoutMenu = createLoadoutMenu(document);
-import { createParticipantGuard, createParticipantHands } from './participant-guard.js';
+import { createParticipantGuard, createParticipantHands, participantFace } from './participant-guard.js';
 const participantGuard = createParticipantGuard();
 const participantHands = createParticipantHands();
 let participantPose = null, participantAt = -Infinity;
@@ -401,7 +401,7 @@ function handPose(arm, elbow, wrist, now) {
 
 function processFrame(result, now) {
   const lm = result.landmarks[0];
-  if (!lm) return;
+  if (!participantFace(lm, participantPose, now - participantAt, W / H)) { face.lastSeen = -Infinity; return; }
   const minCutoff = 3.0 * Math.pow(0.1, settings.smooth); // 0 → 3Hz（平滑化が弱い）、1 → 0.3Hz（平滑化が強い）
   for (const id of BODY_JOINTS) {
     const q = lm[id], j = joints[id];
@@ -1592,7 +1592,7 @@ const CAM_MESSAGES = {
 // 映像サイズが決まった時に、サイズに依存するものをすべて揃える（W/H を固定のまま復帰しない）
 function applyVideoSize(w, h) {
   W = w; H = h;
-  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
+  participantHands.reset(); participantPose = null; participantAt = -Infinity;
   skelCanvas.width = W; skelCanvas.height = H;
   eyec.width = W; eyec.height = H;
   shotCanvas.width = W; shotCanvas.height = H;
@@ -1613,7 +1613,7 @@ function applyVideoSize(w, h) {
 function enterCameraLoss() {
   torsoDepth.visible = false;
   ARMS.forEach(a => a.hand.recovery.reset());
-  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
+  participantHands.reset(); participantPose = null; participantAt = -Infinity;
   cancelEquip();
   cancelCapture();
   ARMS.forEach(a => { a.g.visible = false; a.state = "lost"; });
@@ -1694,7 +1694,7 @@ function loop() {
       const ownerIndex = participantGuard.update(detected.landmarks ?? [], now, W / H);
       const currentPose = detected.landmarks?.[ownerIndex] ?? null;
       if (currentPose) { participantPose = currentPose; participantAt = now; }
-      else if (now - participantAt > 0.2) participantPose = null;
+      else { participantPose = null; participantHands.reset(); }
       const ownerMask = detected.segmentationMasks?.[ownerIndex];
       (detected.segmentationMasks ?? []).forEach((mask, i) => { if (i !== ownerIndex) mask.close(); });
       const result = { landmarks: currentPose ? [currentPose] : [],
