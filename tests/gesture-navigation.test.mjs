@@ -75,5 +75,6 @@ test('写真案内から三指で撮影へ進みピンチで実行し、保持�
 test('メインの単独撮影ボタンを削除し、購入側の撮影・撮り直しを残す', async () => {
   const html = await readFile(new URL('../project-chrome/index.html',import.meta.url),'utf8');
   assert.doesNotMatch(html,/id="capture"/);
-  for (const id of ['pStart','pRetake','pConfirm','pDone']) assert.ok(html.includes(`id="${id}"`));
+  for (const id of ['pStart','pConfirm']) assert.ok(html.includes(`id="${id}"`));
+  for (const id of ['pRetake','pDone','pNoticeCancel','pPreviewCancel']) assert.ok(!html.includes(`id="${id}"`));
 });

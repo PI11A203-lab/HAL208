@@ -115,3 +115,10 @@ Notionの変更は不要です。
 [Over The Ocean](https://www.free-stock-music.com/fsm-team-over-the-ocean.html) by | e s c p | · FSM Team
 https://www.escp.space · https://escp-music.bandcamp.com
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)（音源の変更なし）
+
+
+## 撮影・購入の最新操作
+- 撮影案内には写真を撮るボタンだけを表示し、押すとカウントダウンなしですぐ撮影します。
+- 写真確認にはこの写真で購入だけを表示します。写真・余白・画面上のクリックも購入として扱い、二重登録は防止します。やめる・撮り直すは表示しません。
+- 写真確認とQRは時間で自動的に閉じません。QRに終了ボタンはなく、クリック・取消・RESETで離れません。次の体験はEnterでページ全体を再読み込みします。
+- QR画面が残っていても受取URLは最大10分・同時30枚の保存制限に従います。

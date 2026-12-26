@@ -20,8 +20,10 @@ test('購入の流れ：案内 → カウントダウン → 確認 → 準備 �
   assert.equal(s.phase, PURCHASE.QR);
   assert.equal(s.url, 'http://x/r/abc');
   s = run([{ type: E.CANCEL }], s);
-  assert.equal(s.phase, PURCHASE.IDLE);
-  assert.equal(s.url, null);
+  assert.equal(s.phase, PURCHASE.QR);
+  assert.equal(s.url, 'http://x/r/abc');
+  assert.equal(timedOut(s, 999999), false);
+  assert.equal(reducePurchase(s, { type: E.RESET }), s);
 });
 
 test('撮り直すとカウントダウンからやり直す', () => {
@@ -93,7 +95,7 @@ test('カウントダウンの表示・撮影の時・自動で閉じる時', ()
 
 /* ---- 画面（purchase-ui.js）：DOM の代わりに簡単な入れ物で確かめる ---- */
 const IDS = ['purchase', 'pNotice', 'pCount', 'pCountNum', 'pPreview', 'pImg', 'pBusy', 'pQr', 'pQrCanvas', 'pQrTime',
-  'pError', 'pErrorMsg', 'pStart', 'pNoticeCancel', 'pRetake', 'pConfirm', 'pPreviewCancel', 'pDone', 'pErrorClose'];
+  'pError', 'pErrorMsg', 'pStart', 'pConfirm', 'pErrorClose'];
 
 function makeFlow(opts = {}) {
   const els = Object.fromEntries(IDS.map((id) => [id, {
@@ -125,9 +127,6 @@ test('画面：ボタン操作で最後まで進み、QR に受取 URL が入る
   assert.equal(els.pNotice.hidden, false);
   els.pStart.onclick();
   assert.equal(els.pCount.hidden, false);
-  setNow(1.2); flow.tick();
-  assert.equal(els.pCountNum.textContent, '2');
-  setNow(3); flow.tick();
   await settle();
   assert.equal(flow.phase, PURCHASE.PREVIEW);
   assert.equal(els.pImg.src, 'blob:1');
@@ -137,12 +136,12 @@ test('画面：ボタン操作で最後まで進み、QR に受取 URL が入る
   assert.equal(flow.phase, PURCHASE.QR);
   assert.equal(els.pQrCanvas.qr, 'http://192.168.0.5:8001/r/PHOTO');
   setNow(3 + 100); flow.tick();
-  assert.match(els.pQrTime.textContent, /20 秒/);
-  els.pDone.onclick();
-  assert.equal(els.purchase.hidden, true);
-  assert.equal(els.pImg.src, '');                 // 写真は捨てる
+  assert.match(els.pQrTime.textContent, /Enter/);
+  setNow(999999); flow.tick(); flow.cancel(); flow.reset();
+  assert.equal(els.purchase.hidden, false);
+  assert.equal(flow.phase, PURCHASE.QR);
   assert.equal(urls.made, urls.revoked);
-  assert.deepEqual(phases, ['idle', 'notice', 'countdown', 'preview', 'confirming', 'qr', 'idle']);
+  assert.deepEqual(phases, ['idle', 'notice', 'countdown', 'preview', 'confirming', 'qr']);
 });
 
 test('画面：サーバーが無い時はエラーを表示し、閉じると待機へ戻る', async () => {
@@ -258,8 +257,24 @@ test('画面：QR を出した後の「終了」ではレシートを消さな�
   await toConfirming(m);
   m.finish(); await settle(); await settle();
   assert.equal(m.flow.phase, PURCHASE.QR);
-  m.els.pDone.onclick(); await settle();
-  assert.equal(m.flow.phase, PURCHASE.IDLE);
+  m.flow.cancel(); await settle();
+  assert.equal(m.flow.phase, PURCHASE.QR);
   assert.deepEqual(m.calls.unregistered, []);
   assert.equal(m.calls.registered[0].signal.aborted, false);
+});
+
+test('撮影ボタンで即撮影し、写真外のクリックでも1回だけ購入、QRはクリックで閉じない', async () => {
+  let shots = 0, registrations = 0, click, guard;
+  const m = makeFlow({ requestShot: async () => { shots++; return 'PHOTO'; },
+    register: async () => { registrations++; return { url: 'https://example.com/r/test' }; },
+    doc: { addEventListener(type, handler, capture) { assert.equal(type, 'click'); if (!capture) click = handler; else guard = handler; } } });
+  m.flow.buy(); m.els.pStart.onclick(); await settle();
+  assert.equal(shots, 1); assert.equal(m.flow.phase, PURCHASE.PREVIEW);
+  m.setNow(999999); m.flow.tick(); assert.equal(m.flow.phase, PURCHASE.PREVIEW);
+  click(); click(); await settle();
+  assert.equal(registrations, 1); assert.equal(m.flow.phase, PURCHASE.QR);
+  click(); m.flow.tick(); assert.equal(m.flow.phase, PURCHASE.QR);
+  let prevented = false, stopped = false;
+  guard({ preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; } });
+  assert.equal(prevented, true); assert.equal(stopped, true);
 });

@@ -138,7 +138,9 @@ import { clapTarget, createDoubleClap } from '../project-chrome/js/shop-gesture.
 test('拍手は選択中に装着、体験中に購入案内を開き、購入中は操作しない', () => {
   assert.equal(clapTarget('shop'), 'shopInstall');
   assert.equal(clapTarget('action'), 'buy');
-  for (const scope of [null, 'intro', 'purchase:notice', 'purchase:preview', 'purchase:qr']) {
+  assert.equal(clapTarget('purchase:notice'), 'pStart');
+  assert.equal(clapTarget('purchase:preview'), 'pConfirm');
+  for (const scope of [null, 'intro', 'purchase:qr']) {
     assert.equal(clapTarget(scope), null);
   }
 });
