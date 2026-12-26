@@ -1251,7 +1251,7 @@ $("back").onclick = () => {
 };
 $("help").onclick = () => { $("guide").hidden = !$("guide").hidden; };
 window.addEventListener("keydown", e => {
-  handleResetShortcut(e, () => { unlockAudio(); doReset(); });
+  handleResetShortcut(e, () => window.location.reload());
 }, { capture: true });
 $("showSkel").onchange = e => settings.showSkel = e.target.checked;
 $("showStaff").onchange = e => document.body.classList.toggle('show-staff', e.target.checked);
