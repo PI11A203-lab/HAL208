@@ -22,7 +22,6 @@ body.shop-settings-open #panel { display: flex; flex-direction: column; position
 .shop-heading small { display: inline-block; margin-left: 16px; font-size: 8px; color: #94b4c5; }
 body.purchasing .gesture-shop { display: none; }
 #shopInstall { position: absolute; right: 32px; top: 76px; display: flex; gap: 12px; align-items: center; min-height: 42px; padding: 8px 18px; background: #a2ddf0; border: 1px solid #97e4ff; color: #08212c; font-weight: 600; font-size: 13px; letter-spacing: 1px; clip-path: var(--cut); }
-#shopInstall small { color: #184858; font: 11px var(--technical); }
 #shopInstall:hover, #shopInstall:focus-visible { background: #d4f6ff; }
 #shopInstall:disabled { opacity: .5; }
 .shop-categories { position: absolute; left: 32px; top: 76px; display: flex; gap: 8px; pointer-events: auto; }

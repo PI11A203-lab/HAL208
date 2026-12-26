@@ -1525,19 +1525,8 @@ function updateHandPointer(result, now) {
   }
 }
 
-let clapTimer;
-function resetClapHint() {
-  clearTimeout(clapTimer);
-  for (const id of ["shopInstall", "buy"]) $(id).querySelector("small").textContent = "拍手 × 2";
-}
-function showFirstClap(scope) {
-  resetClapHint();
-  const hint = $(clapTarget(scope)).querySelector("small");
-  hint.textContent = "あと1回";
-  clapTimer = setTimeout(resetClapHint, 1100);
-}
-const doubleClap = createDoubleClap(showFirstClap);
-const wristClap = createDoubleClap(showFirstClap);
+const doubleClap = createDoubleClap();
+const wristClap = createDoubleClap();
 function checkClap(hands, pose, now, scope) {
   const id = clapTarget(scope);
   const button = id && $(id);
@@ -1549,7 +1538,6 @@ function checkClap(hands, pose, now, scope) {
   if (!detect(hands, now, W / H, scope, pose)) return false;
   shopHands.reset();
   pinchTargets.clear();
-  resetClapHint();
   button.click();
   return true;
 }
