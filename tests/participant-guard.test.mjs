@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
 import { createParticipantGuard, createParticipantHands, filterParticipantHands, participantFace } from '../project-chrome/js/participant-guard.js';
 import { createShopHands } from '../project-chrome/js/shop-gesture.js';
 import { createCursorMotion } from '../project-chrome/js/hand-motion.js';
@@ -14,6 +16,28 @@ const hand = (x, y = 0.3, width = 0.08) => {
   const p = Array.from({ length: 21 }, () => ({ x, y }));
   p[5].x -= width / 2; p[17].x += width / 2; return p;
 };
+
+test('実際の身体更新関数は顔ランドマーク検査に依存しない', async () => {
+  const main = await readFile(new URL('../project-chrome/js/main.js', import.meta.url), 'utf8');
+  const source = main.slice(main.indexOf('function processFrame('), main.indexOf('/* ---------------- 腕の配置'));
+  let jointReads = 0;
+  vm.runInNewContext(source + '\nprocessFrame({landmarks: [Array(33).fill({x:0.5,y:0.5})]}, 1);', {
+    settings: { smooth: 0.5 }, BODY_JOINTS: [],
+    joints: new Proxy({}, { get() { jointReads++; return { lastSeen: -Infinity }; } }),
+    participantFace() { assert.fail('身体の33点を顔の455点として検査してはいけない'); },
+  });
+  assert.equal(jointReads, 2, '肩情報まで身体更新を継続する');
+});
+
+test('不一致の顔フレームでも直前の表示時刻を強制消去しない', async () => {
+  const main = await readFile(new URL('../project-chrome/js/main.js', import.meta.url), 'utf8');
+  const source = main.slice(main.indexOf('function processFace('), main.indexOf('function updateFace('));
+  const face = { lastSeen: 10 };
+  vm.runInNewContext(source + '\nprocessFace({faceLandmarks: [[]]}, 10.1);', {
+    face, participantFace: () => false, participantPose: [], participantAt: 10, W: 1280, H: 720,
+  });
+  assert.equal(face.lastSeen, 10);
+});
 
 test('本人の手首に重なる小さい背景の手を新規・継続の両経路で拒否する', () => {
   const p = pose(), input = createParticipantHands();

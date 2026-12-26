@@ -401,7 +401,7 @@ function handPose(arm, elbow, wrist, now) {
 
 function processFrame(result, now) {
   const lm = result.landmarks[0];
-  if (!participantFace(lm, participantPose, now - participantAt, W / H)) { face.lastSeen = -Infinity; return; }
+  if (!lm) return;
   const minCutoff = 3.0 * Math.pow(0.1, settings.smooth); // 0 → 3Hz（平滑化が弱い）、1 → 0.3Hz（平滑化が強い）
   for (const id of BODY_JOINTS) {
     const q = lm[id], j = joints[id];
@@ -956,7 +956,7 @@ function drawCyber(c, r, poly, col, op, t) {
 
 function processFace(res, now) {
   const lm = res.faceLandmarks[0];
-  if (!lm) return;
+  if (!participantFace(lm, participantPose, now - participantAt, W / H)) return;
   const minC = 3.0 * Math.pow(0.1, settings.smooth);
   const reset = now - face.lastSeen > 0.3; // 長い欠落の後はフィルタをリセット
   for (const id of FIDS) {
