@@ -8,6 +8,15 @@ function button(label, click = () => {}) {
   return { label, disabled: false, hidden: false, classList: { add: x => classes.add(x), remove: x => classes.delete(x) },
     click, classes };
 }
+
+test('体験中の購入ボタンは選択対象外で、最初のピンチ対象はBACKになる', () => {
+  let buys = 0, backs = 0;
+  const buy = button('購入', () => buys++); buy.hidden = true;
+  const back = button('BACK', () => backs++), nav = createGestureNavigation();
+  nav.sync('action', [buy, back]);
+  assert.equal(nav.focused, back); nav.select(buy);
+  assert.equal(buys, 0); assert.equal(backs, 1);
+});
 test('撮影・購入モーダルを背景より優先し、案内・確認・QR・エラーで同じ操作を有効にする', () => {
   for (const purchase of ['notice', 'preview', 'qr', 'error']) {
     assert.equal(gestureScope({ phase: 'action', purchase, settings: true }), `purchase:${purchase}`);

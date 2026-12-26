@@ -127,6 +127,9 @@ test('画面：ボタン操作で最後まで進み、QR に受取 URL が入る
   assert.equal(els.pNotice.hidden, false);
   els.pStart.onclick();
   assert.equal(els.pCount.hidden, false);
+  setNow(2); flow.tick();
+  assert.equal(els.pCountNum.textContent, '1');
+  setNow(3); flow.tick();
   await settle();
   assert.equal(flow.phase, PURCHASE.PREVIEW);
   assert.equal(els.pImg.src, 'blob:1');
@@ -263,12 +266,15 @@ test('画面：QR を出した後の「終了」ではレシートを消さな�
   assert.equal(m.calls.registered[0].signal.aborted, false);
 });
 
-test('撮影ボタンで即撮影し、写真外のクリックでも1回だけ購入、QRはクリックで閉じない', async () => {
+test('撮影開始から3秒待ち、写真外のクリックでも1回だけ購入、QRはクリックで閉じない', async () => {
   let shots = 0, registrations = 0, click, guard;
   const m = makeFlow({ requestShot: async () => { shots++; return 'PHOTO'; },
     register: async () => { registrations++; return { url: 'https://example.com/r/test' }; },
     doc: { addEventListener(type, handler, capture) { assert.equal(type, 'click'); if (!capture) click = handler; else guard = handler; } } });
   m.flow.buy(); m.els.pStart.onclick(); await settle();
+  assert.equal(shots, 0);
+  m.setNow(2.99); m.flow.tick(); await settle(); assert.equal(shots, 0);
+  m.setNow(3); m.flow.tick(); await settle();
   assert.equal(shots, 1); assert.equal(m.flow.phase, PURCHASE.PREVIEW);
   m.setNow(999999); m.flow.tick(); assert.equal(m.flow.phase, PURCHASE.PREVIEW);
   click(); click(); await settle();

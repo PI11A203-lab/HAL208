@@ -1203,7 +1203,7 @@ function syncPhaseUI() {
   $("apply").disabled = exp.phase === PHASES.EQUIPPING || camState !== "ready";
   renderAppearance(); // 装着状態の表示も appState と exp から描き直す
   if (!action && purchase?.active) purchase.cancel();        // 体験中以外では購入を続けない（#22）
-  $("buy").hidden = !action || !!purchase?.active;
+  $("buy").hidden = true; // 体験画面の購入開始は拍手2回だけ。カーソルの誤選択を防ぐ。
   cameraShop?.setState(exp.phase, camState === "ready");
 }
 $("apply").onclick = () => {
@@ -1484,7 +1484,7 @@ function gimmicksOn() { return armDisplayMode(exp) === 'action' && handMode.gimm
 const handCursor = createHandCursor({
   selector: '#panel button, #panel input[type=checkbox], #panel summary, #stage button, #storeIntro button, [data-hand-scroll]',
   scrollSpeed: HAND_POINTER.scrollSpeed,
-  exclude: 'details, .tab.locked, #shopItems', // 商品一覧では保持選択しない。明示的な「選ぶ」ボタンは代替操作に残す
+  exclude: 'details, .tab.locked, #shopItems, #buy', // 購入開始は拍手だけ。BACKは通常のカーソル対象。
   dwellSec: HAND_POINTER.dwellSec,
   cooldownSec: HAND_POINTER.cooldownSec,
   onSelect: () => playSfx("assemble-lock", { volume: 0.35, rate: 1.6 }),
@@ -1529,14 +1529,16 @@ function checkClap(hands, pose, now, scope) {
   const id = clapTarget(scope);
   const button = id && $(id);
   const detect = pose ? wristClap : doubleClap;
-  if (!button || button.hidden || button.disabled) {
+  const actionClap = scope === 'action' && exp.phase === PHASES.ACTION && !purchase?.active;
+  if (!actionClap && (!button || button.hidden || button.disabled)) {
     detect([], now, W / H, null);
     return false;
   }
   if (!detect(hands, now, W / H, scope, pose)) return false;
   shopHands.reset();
   pinchTargets.clear();
-  button.click();
+  if (actionClap) purchase.buy();
+  else button.click();
   return true;
 }
 function updateGestureInput({ hands, labels, diagnostics }, now) {

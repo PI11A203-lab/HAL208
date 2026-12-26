@@ -113,7 +113,7 @@ export function createPurchaseFlow({
     else render(now);
   }
 
-  $('pStart').onclick = () => { if (dispatch({ type: E.START_COUNTDOWN })) shoot(); };
+  $('pStart').onclick = () => dispatch({ type: E.START_COUNTDOWN });
   $('pConfirm').onclick = () => { confirm(); };
   // 写真確認中は写真・余白を押しても購入する。登録中とQRでは何もしない。
   $('purchase').onclick = () => { if (state.phase === PURCHASE.PREVIEW) confirm(); };
