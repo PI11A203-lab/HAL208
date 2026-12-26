@@ -16,6 +16,16 @@ export const EVENTS = Object.freeze({
 
 const DEFAULT_ID = "mk1";
 
+// Enterは展示スタッフの即時リセット。入力中・IME確定・修飾キー付き入力は奪わない。
+export function handleResetShortcut(event, reset) {
+  if (event.key !== 'Enter' || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      event.target?.isContentEditable || event.target?.closest?.('input, textarea, select, [role="textbox"]')) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) reset();
+  return true;
+}
+
 export function createExperience() {
   return {
     phase: PHASES.SELECT,

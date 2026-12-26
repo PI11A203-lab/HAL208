@@ -58,7 +58,7 @@ body.purchasing .gesture-shop { display: none; }
 body:not(.phase-action) #actionBar { bottom: auto; top: 78px; left: auto; right: 32px; z-index: 7; }
 body:not(.phase-action) #capture { min-height: 40px; padding: 8px 12px; font-size: 10px; }
 #camPanel { z-index: 40; }
-#purchase, #staffConfirm { z-index: 45; }
+#purchase { z-index: 45; }
 @media (max-width: 900px) {
   .shop-heading { left: 16px; right: 16px; top: 15px; }
   .shop-heading small { display: none; }

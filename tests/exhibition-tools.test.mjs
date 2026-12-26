@@ -76,12 +76,11 @@ test('運用ガイドの操作名・キーが実装に存在する', async () =>
   }
   assert.match(await read('scripts/receipt-server.mjs'), /ttlMs: 10 \* 60 \* 1000/, '受取期限が10分ではありません。ガイドを更新してください');
   assert.ok(doc.includes('10分'));
-  assert.match(main, /e\.ctrlKey && e\.shiftKey && \(e\.key === "R"/, 'スタッフ用リセット（Ctrl+Shift+R）が見つかりません');
-  assert.match(main, /e\.key === "Enter"[\s\S]{0,120}doReset\(\)/, 'スタッフ用リセットのEnter実行が見つかりません');
+  assert.match(main, /handleResetShortcut\(e,[\s\S]{0,120}doReset\(\)/, 'Enterの即時リセットが見つかりません');
   assert.match(main, /toLowerCase\(\) === "m"/, 'Mキーの消音が見つかりません');
   assert.match(main, /toLowerCase\(\) === "g"/, 'Gキーのテスト発射が見つかりません');
   assert.match(intro, /e\.key === 'Escape'/, '入店演出のEscが見つかりません');
-  for (const key of ['`Ctrl` + `Shift` + `R`', '`Enter`', '`Esc`', '`M` キー', '`G` キー']) {
+  for (const key of ['`Enter`', '`Esc`', '`M` キー', '`G` キー']) {
     assert.ok(doc.includes(key), `ガイドに ${key} がありません`);
   }
 });

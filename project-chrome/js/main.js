@@ -51,7 +51,7 @@ const BETA = 0.02;        // One Euro：速度への感度（ピクセル単位�
 
 /* ---------------- One Euro フィルター ---------------- */
 import { OneEuro } from './tracking.js';
-import { createExperience, reduceExperience, armDisplayMode, EVENTS, PHASES } from './experience.js?v=2';
+import { createExperience, reduceExperience, armDisplayMode, handleResetShortcut, EVENTS, PHASES } from './experience.js?v=2';
 // 装着音の入口（#15）。腕のギミックの効果音（sfx.js）と名前が重ならないよう別名で読む
 import { createCameraInput } from './camera-input.js';
 
@@ -1250,14 +1250,9 @@ $("back").onclick = () => {
   say("装備選択に戻りました。");
 };
 $("help").onclick = () => { $("guide").hidden = !$("guide").hidden; };
-let staffOpen = false;
-function setStaffConfirm(open) { staffOpen = open; $("staffConfirm").hidden = !open; }
 window.addEventListener("keydown", e => {
-  if (e.ctrlKey && e.shiftKey && (e.key === "R" || e.key === "r")) { e.preventDefault(); setStaffConfirm(true); return; }
-  if (!staffOpen) return;
-  if (e.key === "Enter") { e.preventDefault(); setStaffConfirm(false); doReset(); }
-  else if (e.key === "Escape") setStaffConfirm(false);
-});
+  handleResetShortcut(e, () => { unlockAudio(); doReset(); });
+}, { capture: true });
 $("showSkel").onchange = e => settings.showSkel = e.target.checked;
 $("showStaff").onchange = e => document.body.classList.toggle('show-staff', e.target.checked);
 $("smooth").oninput = e => settings.smooth = +e.target.value;
@@ -1325,6 +1320,9 @@ function doReset() {
   loadoutMenu.select('arms');
   $("apply").style.display = "";
   syncPhaseUI();
+  cameraShop.reset();
+  shopHands.reset(); pinchTargets.clear(); handPointer.reset(); gestureNavigation.clear(); handCursor.clear();
+  say("初期状態に戻しました。");
 }
 $("reset").onclick = doReset;
 $("gadgetMode").onclick = e => { const g = e.target.dataset.g; if (g) setGadgetKind(g); };
@@ -1486,7 +1484,7 @@ function gimmicksOn() { return armDisplayMode(exp) === 'action' && handMode.gimm
 const handCursor = createHandCursor({
   selector: '#panel button, #panel input[type=checkbox], #panel summary, #stage button, #storeIntro button, [data-hand-scroll]',
   scrollSpeed: HAND_POINTER.scrollSpeed,
-  exclude: 'details, #staffConfirm, .tab.locked, #shopItems', // 商品一覧では保持選択しない。明示的な「選ぶ」ボタンは代替操作に残す
+  exclude: 'details, .tab.locked, #shopItems', // 商品一覧では保持選択しない。明示的な「選ぶ」ボタンは代替操作に残す
   dwellSec: HAND_POINTER.dwellSec,
   cooldownSec: HAND_POINTER.cooldownSec,
   onSelect: () => playSfx("assemble-lock", { volume: 0.35, rate: 1.6 }),
@@ -1494,7 +1492,7 @@ const handCursor = createHandCursor({
 function visitorGestureScope() {
   return gestureScope({ phase: exp.phase, purchase: purchase?.phase ?? 'idle',
     intro: !$("storeIntro").hidden, settings: document.body.classList.contains('shop-settings-open'),
-    staff: !$("staffConfirm").hidden, ready: camState === 'ready' });
+    ready: camState === 'ready' });
 }
 function gestureRoot(scope) {
   if (scope === 'intro') return $("storeIntro");
