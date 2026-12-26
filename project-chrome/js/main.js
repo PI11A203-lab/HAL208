@@ -53,7 +53,6 @@ const BETA = 0.02;        // One Euro：速度への感度（ピクセル単位�
 import { OneEuro } from './tracking.js';
 import { createExperience, reduceExperience, armDisplayMode, EVENTS, PHASES } from './experience.js?v=2';
 // 装着音の入口（#15）。腕のギミックの効果音（sfx.js）と名前が重ならないよう別名で読む
-import { unlockAudio as unlockEquipSound, playEquip } from './sound.js';
 import { createCameraInput } from './camera-input.js';
 
 
@@ -1220,12 +1219,15 @@ $("apply").onclick = () => {
   design = DESIGNS[appState.designId];
   exp = reduceExperience(exp, { type: EVENTS.SELECT, id: appState.designId });
   exp = reduceExperience(exp, { type: EVENTS.APPLY, now: performance.now() });
-  unlockEquipSound();
-  playEquip();
+  const id = exp.requestId;
+  unlockAudio()?.then(() => {
+    if (exp.requestId === id && exp.phase === PHASES.EQUIPPING) {
+      playSfx("assemble-lock", { volume: 0.8, jitter: 0 });
+    }
+  });
   gadget.views?.forEach(v => v.applyAppearance(armLook()));
   if (design.model) useArmModel(design.model);                // GLBモデルがある装備（ACTION になると装着演出が始まる）
   else clearArmModel();
-  const id = exp.requestId;
   cancelEquip();
   equipTimer = setTimeout(() => {
     equipTimer = null;
@@ -1262,7 +1264,12 @@ $("smooth").oninput = e => settings.smooth = +e.target.value;
 $("depth").oninput = e => settings.depth = +e.target.value;
 $("thick").oninput = e => settings.thick = +e.target.value;
 // 効果音：ブラウザの制限で、最初のクリック・キー操作の後から鳴る
-document.addEventListener("pointerdown", () => unlockAudio(), { capture: true });
+// 拍手やピンチだけで入店した場合にも先に効果音を準備する。
+unlockAudio();
+for (const event of ["pointerdown", "click", "touchend"]) {
+  document.addEventListener(event, unlockAudio, { capture: true });
+}
+
 document.addEventListener("keydown", e => {
   unlockAudio();
   if (e.key.toLowerCase() === "m" && !(e.target instanceof HTMLInputElement)) {   // M キーで消音の切り替え
@@ -1465,7 +1472,7 @@ function updateHud(now) {
 // 仮想購入：カウントダウン中はギミック（写真のポーズ用）、案内・確認・QR の画面ではカーソル。
 import { createHandPointer, handModes } from './hand-pointer.js';
 import { createHandCursor } from './hand-cursor.js';
-import { createShopHands } from './shop-gesture.js';
+import { clapTarget, createDoubleClap, createShopHands } from './shop-gesture.js';
 import { createInferenceScheduler } from './hand-motion.js';
 import { gestureScope, createGestureNavigation } from './gesture-navigation.js';
 const handPointer = createHandPointer(HAND_POINTER);
@@ -1518,9 +1525,38 @@ function updateHandPointer(result, now) {
   }
 }
 
+let clapTimer;
+function resetClapHint() {
+  clearTimeout(clapTimer);
+  for (const id of ["shopInstall", "buy"]) $(id).querySelector("small").textContent = "拍手 × 2";
+}
+function showFirstClap(scope) {
+  resetClapHint();
+  const hint = $(clapTarget(scope)).querySelector("small");
+  hint.textContent = "あと1回";
+  clapTimer = setTimeout(resetClapHint, 1100);
+}
+const doubleClap = createDoubleClap(showFirstClap);
+const wristClap = createDoubleClap(showFirstClap);
+function checkClap(hands, pose, now, scope) {
+  const id = clapTarget(scope);
+  const button = id && $(id);
+  const detect = pose ? wristClap : doubleClap;
+  if (!button || button.hidden || button.disabled) {
+    detect([], now, W / H, null);
+    return false;
+  }
+  if (!detect(hands, now, W / H, scope, pose)) return false;
+  shopHands.reset();
+  pinchTargets.clear();
+  resetClapHint();
+  button.click();
+  return true;
+}
 function updateGestureInput({ hands, labels, diagnostics }, now) {
   const scope = visitorGestureScope();
   const enabled = Boolean(scope) && HAND_POINTER.enabled;
+  if (enabled && checkClap(hands, null, now, scope)) return;
   const root = gestureRoot(scope);
   if (enabled && root) gestureNavigation.sync(scope, [...root.querySelectorAll('button, input[type=checkbox], summary')]);
   else gestureNavigation.clear();
@@ -1681,6 +1717,7 @@ function loop() {
         ? 'PLAYER LOCKED / 01' : '中央の体験者を確認中';
       if (!participantPose) { shopHands.reset(); pinchTargets.clear(); handCursor.clear(); handPointer.reset(); }
       processFrame(result, now);
+      if (currentPose && HAND_POINTER.enabled) checkClap([], currentPose, now, visitorGestureScope());
       updateHandPointer(result, now);
       processBodyFit(result);
       if (!handLm) updateGestureInput({ hands: [], labels: [] }, now);

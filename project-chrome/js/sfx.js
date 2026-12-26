@@ -20,12 +20,12 @@ async function loadAll() {
   }));
 }
 
-// 最初のクリック・キー操作で呼ぶ（2回目以降は何もしない）
+// 起動時に先読みし、自動再生が制限された場合は実操作で再開する。
 export function unlockAudio() {
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    ctx = new AC();
+    try { ctx = new AC(); } catch { return; }
     master = ctx.createGain();
     master.gain.value = state.muted ? 0 : state.volume;
     // 大きな音が重なっても割れないように軽く圧縮する
@@ -34,7 +34,9 @@ export function unlockAudio() {
     master.connect(comp).connect(ctx.destination);
     loading = loadAll();
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state === 'suspended') {
+    return Promise.all([loading, ctx.resume()]).catch(() => {});
+  }
   return loading;
 }
 
@@ -51,7 +53,7 @@ export const sfxMuted = () => state.muted;
 // 単発の音。volume：0〜1、rate：再生速度（1より大きいと高く短い音）。少しだけ高さをばらつかせて単調にならないようにする
 export function playSfx(name, { volume = 1, rate = 1, jitter = 0.04 } = {}) {
   const buffer = buffers.get(name);
-  if (!ctx || !buffer || state.muted) return;
+  if (!ctx || ctx.state !== 'running' || !buffer || state.muted) return;
   const src = ctx.createBufferSource();
   src.buffer = buffer;
   src.playbackRate.value = rate * (1 + (Math.random() * 2 - 1) * jitter);
