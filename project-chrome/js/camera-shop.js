@@ -31,7 +31,6 @@ export function createCameraShop({ doc = document, onSelect = () => {} } = {}) {
     const item = entries[focused];
     $('shopName').textContent = item?.name ?? '';
     $('shopCount').textContent = `${String(focused + 1).padStart(2, '0')} / ${String(entries.length).padStart(2, '0')}`;
-    $('shopChoose').textContent = item?.active ? '選択済み' : 'このパーツを選ぶ';
     $('shopPrev').disabled = !available || focused === 0;
     $('shopNext').disabled = !available || focused >= entries.length - 1;
   }
@@ -61,7 +60,6 @@ export function createCameraShop({ doc = document, onSelect = () => {} } = {}) {
         b.setAttribute('aria-pressed', String(b.dataset.shopCategory === category));
       });
     }
-    $('shopChoose').disabled = !available;
     $('shopInstall').disabled = $('apply').disabled || !available;
     $('shopReset').disabled = !available;
     $('shopItems').querySelectorAll('button').forEach(b => { b.disabled = !available; });
@@ -89,13 +87,6 @@ export function createCameraShop({ doc = document, onSelect = () => {} } = {}) {
   }
   $('shopPrev').onclick = () => move(-1);
   $('shopNext').onclick = () => move(1);
-  $('shopChoose').onclick = choose;
-  $('gestureShop').addEventListener('keydown', e => {
-    if (e.target.closest('input, select, textarea')) return;
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      e.preventDefault(); move(e.key === 'ArrowRight' ? 1 : -1);
-    }
-  });
   $('shopInstall').onclick = () => { $('apply').click(); refresh(); };
   $('shopReset').onclick = () => { $('reset').click(); focused = 0; refresh(); };
   doc.querySelectorAll('[data-shop-category]').forEach(b => {
@@ -103,18 +94,6 @@ export function createCameraShop({ doc = document, onSelect = () => {} } = {}) {
       button(`#tabs [data-t="${b.dataset.shopCategory}"]`).click();
       focused = 0; refresh(); paintFocus(true);
     };
-  });
-  function closeSettings() {
-    doc.body.classList.remove('shop-settings-open'); $('shopSettings').setAttribute('aria-expanded', 'false');
-  }
-  $('shopSettings').onclick = () => {
-    const open = doc.body.classList.toggle('shop-settings-open');
-    $('shopSettings').setAttribute('aria-expanded', String(open));
-    if (open) $('shopSettingsClose').focus();
-  };
-  $('shopSettingsClose').onclick = () => { closeSettings(); $('shopSettings').focus(); };
-  doc.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && doc.body.classList.contains('shop-settings-open')) { closeSettings(); $('shopSettings').focus(); }
   });
   for (const type of ['click', 'change', 'input']) $('panel').addEventListener(type, () => queueMicrotask(refresh));
   const infoObserver = new MutationObserver(() => {
@@ -128,7 +107,6 @@ export function createCameraShop({ doc = document, onSelect = () => {} } = {}) {
     setState(nextPhase, ready) {
       phase = nextPhase; available = ready;
       $('gestureShop').hidden = phase !== 'select';
-      if (phase !== 'select') closeSettings();
       refresh(); // 起動時に既存UIがボタンを有効化した後も、カメラ待機中は操作を止める
     },
     get active() { return phase === 'select' && available && $('storeIntro').hidden && !doc.body.classList.contains('shop-settings-open') && $('staffConfirm').hidden; },

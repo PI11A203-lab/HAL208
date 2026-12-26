@@ -55,3 +55,32 @@ test('展示の装着演出は順序を維持して1秒以内に終了する', (
   assert.ok(assemblyDuration() <= 1);
   assert.equal(stageProgress(assemblyDuration(), 3), 1);
 });
+
+test('効果音は起動時に先読みし、再生許可後に装着音とアクション音を鳴らす', async t => {
+  const { unlockAudio, playSfx } = await import('../project-chrome/js/sfx.js');
+  const played = [];
+  let allowed = false;
+  const node = () => ({ gain: {}, playbackRate: {}, threshold: {}, ratio: {},
+    connect(target) { return target; }, start() { played.push(this.buffer); } });
+  const original = globalThis.window;
+  t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
+  globalThis.window = { AudioContext: class {
+    state = 'suspended';
+    createGain = node;
+    createDynamicsCompressor = node;
+    createBufferSource = node;
+    async decodeAudioData(file) { return file; }
+    async resume() { if (allowed) this.state = 'running'; }
+  } };
+  const fetchMock = t.mock.method(globalThis, 'fetch', async file => ({ ok: true, arrayBuffer: async () => file }));
+  await unlockAudio();
+  const count = fetchMock.mock.callCount();
+  playSfx('assemble-lock');
+  assert.deepEqual(played, []);
+  allowed = true;
+  await unlockAudio();
+  playSfx('assemble-lock');
+  playSfx('net-fire');
+  assert.equal(fetchMock.mock.callCount(), count);
+  assert.deepEqual(played, ['./assets/sfx/assemble-lock.mp3', './assets/sfx/net-fire.mp3']);
+});

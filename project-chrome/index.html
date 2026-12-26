@@ -66,17 +66,18 @@
       <div id="pill" class="bad"><i></i>TRACKING <b id="trk">LOST</b></div>
     </div>
     <section id="gestureShop" class="gesture-shop" aria-label="ジェスチャーでパーツを選択">
-      <div class="shop-heading"><span><i></i> SPATIAL STORE <small id="shopParticipantState" role="status">中央の体験者を確認中</small></span><button id="shopSettings" type="button" aria-controls="panel" aria-expanded="false">調整・設定 <span aria-hidden="true">↗</span></button></div>
+      <div class="shop-heading"><span><i></i> SPATIAL STORE <small id="shopParticipantState" role="status">中央の体験者を確認中</small></span></div>
       <nav class="shop-categories" aria-label="パーツカテゴリー">
         <button type="button" data-shop-category="arms" aria-pressed="true"><small>01</small> ARMS</button>
         <button type="button" data-shop-category="eyes" aria-pressed="false"><small>02</small> EYES</button>
         <button type="button" data-shop-category="mask" aria-pressed="false"><small>03</small> MASK</button>
         <button type="button" data-shop-category="head" aria-pressed="false"><small>04</small> HEAD</button>
       </nav>
+      <button id="shopInstall" type="button" disabled>装着して体験する <small>拍手 × 2</small><span aria-hidden="true">↗</span></button>
       <div class="shop-dock">
         <div class="shop-current"><span>CHOOSE YOUR NEXT SELF.</span><strong id="shopName">PARTS TERMINAL</strong><small id="shopCount">01 / 03</small></div>
         <div class="shop-carousel"><button id="shopPrev" type="button" aria-label="前のパーツ">‹</button><div id="shopItems" role="group" aria-label="パーツ一覧"></div><button id="shopNext" type="button" aria-label="次のパーツ">›</button></div>
-        <div class="shop-bottom"><div class="shop-gesture-hint"><div id="shopPinchProgress" aria-hidden="true">◎</div><div><span>3-FINGER <i>← L / R →</i> <b>INDEX PINCH：選択</b></span><p id="shopGestureStatus" role="status">親指・中指・薬指を合わせる：左手で前へ / 右手で次へ</p></div></div><div class="shop-actions"><button id="shopReset" type="button" aria-label="装備をリセット">↺</button><button id="shopChoose" type="button">このパーツを選ぶ</button><button id="shopInstall" type="button">装着して体験する <span aria-hidden="true">↗</span></button></div></div>
+        <div class="shop-bottom"><div class="shop-gesture-hint"><div id="shopPinchProgress" aria-hidden="true">◎</div><div><span>3-FINGER <i>← L / R →</i> <b>INDEX PINCH：選択</b></span><p id="shopGestureStatus" role="status">親指・中指・薬指を合わせる：左手で前へ / 右手で次へ</p></div></div><div class="shop-actions"><button id="shopReset" type="button" aria-label="装備をリセット">RESET</button></div></div>
       </div>
     </section>
     <div id="camPanel" class="cam-panel" hidden>
@@ -92,7 +93,7 @@
         </ul>
       </div>
       <div class="actionBtns">
-        <button id="buy" hidden>この装備を購入（体験）</button>
+        <button id="buy" hidden>この装備を購入（体験） <small>拍手 × 2</small></button>
         <button id="back" hidden>← BACK TO SELECT</button>
         <button id="help" hidden>? GUIDE</button>
       </div>
@@ -234,7 +235,12 @@
       <label>Depth effect <input type="range" id="depth" min="0" max="1" step="0.05" value="0.5"></label>
       <label>Arm thickness <input type="range" id="thick" min="0.6" max="1.8" step="0.05" value="1"></label>
       <label>Sound（効果音・M キー） <input type="checkbox" id="sound" checked></label>
-      <label>Volume <input type="range" id="volume" min="0" max="1" step="0.05" value="0.8"></label>
+      <label>効果音の音量 <input type="range" id="volume" min="0" max="1" step="0.05" value="0.8"></label>
+      <label for="bgmVolume">BGM 音量 <input type="range" id="bgmVolume" min="0" max="100" value="20"><output id="bgmLevel" for="bgmVolume">20%</output></label>
+      <p class="note">Over The Ocean by | e s c p | · FSM Team<br>
+        https://www.escp.space · https://escp-music.bandcamp.com<br>
+        <a href="https://www.free-stock-music.com/fsm-team-over-the-ocean.html" target="_blank" rel="noopener">楽曲情報</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>
+      </p>
       <label>Room reflections（部屋を映す） <input type="checkbox" id="roomEnv" checked></label>
       <label>Effects quality <select id="fxq"><option value="high">HIGH</option><option value="low">LOW（FPSが低い時）</option></select></label>
     </details>
@@ -242,6 +248,9 @@
   </aside>
 </main>
 
+<output id="bgmNotice" hidden></output>
+<audio id="bgm" loop preload="auto" src="./assets/over-the-ocean.mp3"></audio>
+<script type="module" src="./js/bgm.js"></script>
 <script type="module" src="./js/intro.js"></script>
 <script type="module" src="./js/collection.js"></script>
 <script type="module" src="./js/main.js?v=33-develop-merge"></script>

@@ -20,7 +20,11 @@ body.shop-settings-open #panel { display: flex; flex-direction: column; position
 .shop-heading { position: absolute; top: 22px; left: 32px; right: 32px; display: flex; justify-content: space-between; align-items: center; font: 11px var(--technical); letter-spacing: 2px; }
 .shop-heading i { display: inline-block; width: 6px; height: 6px; background: #96e8ff; box-shadow: 0 0 12px #60d9ff; margin-right: 9px; }
 .shop-heading small { display: inline-block; margin-left: 16px; font-size: 8px; color: #94b4c5; }
-.shop-heading button { padding: 10px 16px; border: 1px solid #6a99ae88; background: #071722b8; color: #c2e2f0; font: 10px var(--display); letter-spacing: 1px; }
+body.purchasing .gesture-shop { display: none; }
+#shopInstall { position: absolute; right: 32px; top: 76px; display: flex; gap: 12px; align-items: center; min-height: 42px; padding: 8px 18px; background: #a2ddf0; border: 1px solid #97e4ff; color: #08212c; font-weight: 600; font-size: 13px; letter-spacing: 1px; clip-path: var(--cut); }
+#shopInstall small { color: #184858; font: 11px var(--technical); }
+#shopInstall:hover, #shopInstall:focus-visible { background: #d4f6ff; }
+#shopInstall:disabled { opacity: .5; }
 .shop-categories { position: absolute; left: 32px; top: 76px; display: flex; gap: 8px; pointer-events: auto; }
 .shop-categories button { min-height: 42px; padding: 10px 22px; border: 1px solid #79bad54d; background: #081826c4; color: #9cb9c8; font: 12px var(--display); letter-spacing: 1.5px; backdrop-filter: blur(12px); }
 .shop-categories small { font: 8px var(--technical); margin-right: 9px; }
@@ -52,8 +56,6 @@ body.shop-settings-open #panel { display: flex; flex-direction: column; position
 .shop-gesture-hint p { font-size: 10px; line-height: 1.5; color: #a2c1d2; margin: 5px 0 0; }
 .shop-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .shop-actions button { min-height: 45px; border: 1px solid #7cadc388; padding: 10px 17px; color: #d0effb; background: #0c2030ea; font-size: 11px; }
-.shop-actions #shopInstall { background: #a2ddf0; border-color: #a2ddf0; color: #08212c; clip-path: var(--cut); font-weight: 600; }
-#shopInstall span { margin-left: 10px; }
 body:not(.phase-action) #actionBar { bottom: auto; top: 78px; left: auto; right: 32px; z-index: 7; }
 body:not(.phase-action) #capture { min-height: 40px; padding: 8px 12px; font-size: 10px; }
 #camPanel { z-index: 40; }
@@ -61,6 +63,7 @@ body:not(.phase-action) #capture { min-height: 40px; padding: 8px 12px; font-siz
 @media (max-width: 900px) {
   .shop-heading { left: 16px; right: 16px; top: 15px; }
   .shop-heading small { display: none; }
+  #shopInstall { right: 16px; top: 66px; padding: 6px 10px; }
   .shop-categories { left: 16px; top: 66px; gap: 5px; }
   .shop-categories button { padding: 9px 12px; font-size: 10px; }
   .shop-categories small { display: none; }
@@ -103,6 +106,14 @@ body:not(.phase-action) #capture { min-height: 40px; padding: 8px 12px; font-siz
 
 /* 旧体験画面の16:9最大幅を解除し、選択・体験・撮影の全てで同じステージ幅にする。 */
 body #stage, body.phase-action #stage { width: auto; max-width: none; margin: 0; }
+#bgmNotice {
+  position: fixed; top: 18px; right: 24px; z-index: 10000; pointer-events: none;
+  padding: 10px 16px; background: #07121bf5; border: 1px solid #80dcff;
+  color: #bcf2ff; font: bold 14px monospace; letter-spacing: .12em;
+}
+
+@media (max-width: 680px) { #shopInstall { top: 8px; } .shop-heading { display:none; } }
+
 
 /* 入力ゲージは全画面で同じ場所（指先）に表示する。 */
 .hand-cursor::after { content: attr(data-label); position: absolute; top: 64px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 8px; border: 1px solid #8cdbf566; background: #071827e8; color: #d9f5ff; font: 11px var(--technical,monospace); }

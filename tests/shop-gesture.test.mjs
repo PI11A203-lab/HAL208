@@ -133,3 +133,46 @@ test('三指操作中もカーソルは一つの手を維持し、つまむ間�
   const next=input.update([moved],0.3,1,true,['Left']).primary;
   assert.equal(next.id,aimed.id);assert.deepEqual(next.pointer,aimed.pointer);
 });
+
+import { clapTarget, createDoubleClap } from '../project-chrome/js/shop-gesture.js';
+test('拍手は選択中に装着、体験中に購入案内を開き、購入中は操作しない', () => {
+  assert.equal(clapTarget('shop'), 'shopInstall');
+  assert.equal(clapTarget('action'), 'buy');
+  for (const scope of [null, 'intro', 'purchase:notice', 'purchase:preview', 'purchase:qr']) {
+    assert.equal(clapTarget(scope), null);
+  }
+});
+test('拍手は両手を離して2回合わせた時だけ発火する', () => {
+  const clap = createDoubleClap();
+  const sample = (gap, t, scope = 'shop') => clap([0, gap].map(x => ({
+    0: { x, y: 0.5 }, 9: { x, y: 0.4 },
+  })), t, 1, scope);
+  assert.equal(sample(.2, 0), false);
+  assert.equal(sample(.05, .1), false);
+  assert.equal(sample(.05, .2), false);
+  assert.equal(sample(.2, .3), false);
+  assert.equal(sample(.05, .4), true);
+  assert.equal(sample(.05, .5), false);
+  sample(.2, .6); sample(.05, .7);
+  sample(.2, .8, 'action');
+  assert.equal(sample(.05, .9, 'action'), false);
+  sample(.2, 1, 'action');
+  assert.equal(sample(.05, 1.2, 'action'), true);
+  sample(.2, 2);
+  assert.equal(sample(.05, 2.1), false);
+});
+
+test('合掌で手の検出が途切れても肩幅と左右の手首から拍手を数える', () => {
+  const clap = createDoubleClap();
+  const sample = (gap, t, visibility = 1) => clap([], t, 1.6, 'shop', {
+    11: { x: .4, y: .4 }, 12: { x: .6, y: .4 },
+    15: { x: .5 - gap / 2, y: .5 }, 16: { x: .5 + gap / 2, y: .5, visibility },
+  });
+  assert.equal(sample(.15, 0), false);
+  assert.equal(sample(.05, .12), false);
+  assert.equal(sample(.05, .32), false);
+  assert.equal(sample(.14, .46), false);
+  assert.equal(sample(.05, .56, .1), false);
+  assert.equal(sample(.06, .68), true);
+  assert.equal(sample(.05, .8), false);
+});

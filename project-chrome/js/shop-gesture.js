@@ -145,3 +145,48 @@ export function createShopGesture() {
     },
   };
 }
+
+export function clapTarget(scope) {
+  if (scope === 'shop') return 'shopInstall';
+  if (scope === 'action') return 'buy';
+  return null;
+}
+
+// 体験者の両手が離れてから急接近する動きを2回検出する。時刻は秒。
+export function createDoubleClap(onFirst = () => {}) {
+  let phase, last = -Infinity, apart = -Infinity, first = -Infinity;
+  return (hands, now, aspect, scope, pose = null) => {
+    if (phase !== scope || now - last > 0.42) apart = first = -Infinity;
+    phase = scope;
+    const distance = (p, q) => Math.hypot((p.x - q.x) * aspect, p.y - q.y);
+    let gap;
+    if (pose) {
+      // 合掌で手のひらが隠れても、体験者の肩幅を基準に手首を追う。
+      const [l, r, a, b] = [11, 12, 15, 16].map(i => pose[i]);
+      if (![l, r, a, b].every(p => p && (p.visibility ?? 1) >= 0.4)) return false;
+      const width = distance(l, r);
+      if (!(width >= 0.12) || Math.abs(a.y - b.y) > width * 0.32 ||
+          Math.max(a.y, b.y) > (l.y + r.y) / 2 + width * 0.85) return false;
+      gap = distance(a, b) / width;
+    } else {
+      if (hands.length !== 2) return false;
+      const [a, b] = hands;
+      const size = (distance(a[0], a[9]) + distance(b[0], b[9])) / 2;
+      if (!(size > 0.035)) return false;
+      gap = distance(a[9], b[9]) / size;
+    }
+    if (!Number.isFinite(gap)) return false;
+    last = now;
+    if (gap >= (pose ? 0.58 : 1.55)) apart = now;
+    if (gap > (pose ? 0.36 : 1.1) || now - apart > 0.5) return false;
+    apart = -Infinity;
+    if (now - first < 0.18) return false;
+    if (now - first <= 1.1) {
+      first = -Infinity;
+      return true;
+    }
+    first = now;
+    onFirst(scope);
+    return false;
+  };
+}
