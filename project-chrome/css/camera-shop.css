@@ -21,6 +21,18 @@ body.shop-settings-open #panel { display: flex; flex-direction: column; position
 .shop-heading i { display: inline-block; width: 6px; height: 6px; background: #96e8ff; box-shadow: 0 0 12px #60d9ff; margin-right: 9px; }
 .shop-heading small { display: inline-block; margin-left: 16px; font-size: 8px; color: #94b4c5; }
 body.purchasing .gesture-shop { display: none; }
+/* 手を下端まで伸ばさず戻れるよう、体験中のBACKだけを右上寄りへ配置する。 */
+body.phase-action:not(.purchasing) #back {
+  position: fixed;
+  top: 28svh;
+  right: clamp(20px, 6vw, 96px);
+  bottom: auto;
+  min-width: clamp(180px, 19vw, 260px);
+  min-height: 68px;
+  padding: 16px 22px;
+  font-size: 13px;
+  z-index: 8;
+}
 #shopInstall { position: absolute; right: 32px; top: 76px; display: flex; gap: 12px; align-items: center; min-height: 42px; padding: 8px 18px; background: #a2ddf0; border: 1px solid #97e4ff; color: #08212c; font-weight: 600; font-size: 13px; letter-spacing: 1px; clip-path: var(--cut); }
 #shopInstall:hover, #shopInstall:focus-visible { background: #d4f6ff; }
 #shopInstall:disabled { opacity: .5; }
