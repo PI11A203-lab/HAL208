@@ -91,10 +91,12 @@ export function reducePurchase(state, event) {
       return enter(state, PURCHASE.ERROR, event.now, { error: event.message ?? 'レシートを準備できませんでした。' });
 
     case E.CANCEL:
+      if (state.phase === PURCHASE.QR) return state;
       if (state.phase === PURCHASE.IDLE) return state;
       return enter(state, PURCHASE.IDLE, null, { shooting: false, url: null, error: null });
 
     case E.RESET:
+      if (state.phase === PURCHASE.QR) return state;
       return { ...createPurchase(), session: state.session, request: state.request };
 
     default:
@@ -119,7 +121,6 @@ export function shouldShoot(state, now, timing = PURCHASE_TIMING) {
 // 操作が無いまま決めた時間が過ぎたか（過ぎたら CANCEL で待機へ戻す）
 export function timedOut(state, now, timing = PURCHASE_TIMING) {
   if (state.since === null) return false;
-  const limit = { [PURCHASE.NOTICE]: timing.noticeSec, [PURCHASE.PREVIEW]: timing.previewSec,
-    [PURCHASE.QR]: timing.qrSec, [PURCHASE.ERROR]: timing.errorSec }[state.phase];
+  const limit = { [PURCHASE.NOTICE]: timing.noticeSec, [PURCHASE.ERROR]: timing.errorSec }[state.phase];
   return limit !== undefined && now - state.since >= limit;
 }

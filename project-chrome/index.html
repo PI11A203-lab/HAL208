@@ -73,7 +73,7 @@
         <button type="button" data-shop-category="mask" aria-pressed="false"><small>03</small> MASK</button>
         <button type="button" data-shop-category="head" aria-pressed="false"><small>04</small> HEAD</button>
       </nav>
-      <button id="shopInstall" type="button" disabled>装着して体験する <small>拍手 × 2</small><span aria-hidden="true">↗</span></button>
+      <button id="shopInstall" type="button" disabled>装着して体験する <span aria-hidden="true">↗</span></button>
       <div class="shop-dock">
         <div class="shop-current"><span>CHOOSE YOUR NEXT SELF.</span><strong id="shopName">PARTS TERMINAL</strong><small id="shopCount">01 / 03</small></div>
         <div class="shop-carousel"><button id="shopPrev" type="button" aria-label="前のパーツ">‹</button><div id="shopItems" role="group" aria-label="パーツ一覧"></div><button id="shopNext" type="button" aria-label="次のパーツ">›</button></div>
@@ -93,7 +93,7 @@
         </ul>
       </div>
       <div class="actionBtns">
-        <button id="buy" hidden>この装備を購入（体験） <small>拍手 × 2</small></button>
+        <button id="buy" hidden>この装備を購入（体験）</button>
         <button id="back" hidden>← BACK TO SELECT</button>
         <button id="help" hidden>? GUIDE</button>
       </div>
@@ -104,13 +104,13 @@
         <b>VIRTUAL PURCHASE</b>
         <p>この装備を「購入」した記念に写真を撮り、<br>写真入りのレシートをスマホで受け取れます。</p>
         <p class="pFree">展示用の体験です。お金はかかりません（決済は発生しません）。</p>
-        <div class="pBtns"><button id="pNoticeCancel" type="button">やめる</button><button id="pStart" type="button" class="pMain">撮影へ進む</button></div>
+        <div class="pBtns"><button id="pStart" type="button" class="pMain">写真を撮る</button></div>
       </div>
       <div id="pCount" hidden><span id="pCountNum">3</span><small>ポーズを決めてください</small></div>
       <div class="pBox" id="pPreview" hidden>
         <b>この写真で購入しますか？</b>
         <img id="pImg" alt="撮影した写真">
-        <div class="pBtns"><button id="pPreviewCancel" type="button">やめる</button><button id="pRetake" type="button">撮り直す</button><button id="pConfirm" type="button" class="pMain">この写真で購入</button></div>
+        <div class="pBtns"><button id="pConfirm" type="button" class="pMain">この写真で購入</button></div>
       </div>
       <div class="pBox" id="pBusy" hidden><b>レシートを準備しています…</b></div>
       <div class="pBox" id="pQr" hidden>
@@ -119,7 +119,7 @@
         <p>スマホのカメラで読み取ると、レシートを保存できます。<br>（この展示と同じ Wi-Fi に接続してください）</p>
         <p class="pFree">展示用・決済は発生しません</p>
         <small id="pQrTime"></small>
-        <div class="pBtns"><button id="pDone" type="button" class="pMain">終了</button></div>
+
       </div>
       <div class="pBox pErr" id="pError" hidden>
         <b>うまくいきませんでした</b><p id="pErrorMsg"></p>
@@ -127,10 +127,6 @@
       </div>
     </div>
     <div id="gestureNav" role="status" hidden></div>
-    <div id="staffConfirm" hidden>
-      <b>スタッフ用リセット</b>
-      <p>Enterで実行 / Escで取り消し</p>
-    </div>
   </section>
   </div>
   <div class="experience-steps"><div><b>01</b><span>SELECT<small>パーツを選ぶ</small></span></div><i>→</i><div><b>02</b><span>INSTALL<small>装着してみる</small></span></div><i>→</i><div><b>03</b><span>EXPERIENCE<small>動かして体験</small></span></div><button id="replayIntro" aria-label="入店アニメーションを再生">↺</button></div>

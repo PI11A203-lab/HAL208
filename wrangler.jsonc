@@ -10,6 +10,10 @@
   },
   "migrations": [{ "tag": "receipt-v1", "new_sqlite_classes": ["ReceiptStore"] }],
   "previews": {
+    "ratelimits": [
+      { "name": "RECEIPT_WRITES", "namespace_id": "208260121", "simple": { "limit": 12, "period": 60 } },
+      { "name": "RECEIPT_READS", "namespace_id": "208260122", "simple": { "limit": 120, "period": 60 } }
+    ],
     "durable_objects": {
       "bindings": [{ "name": "RECEIPTS", "class_name": "ReceiptStore" }]
     }

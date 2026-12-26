@@ -1,8 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  createExperience, reduceExperience, armDisplayMode, EVENTS, PHASES,
+  createExperience, reduceExperience, armDisplayMode, handleResetShortcut, EVENTS, PHASES,
 } from "../project-chrome/js/experience.js";
+
+test('Enter1回で即時リセットし、ボタンの通常クリックや長押し連打を止める', () => {
+  let resets = 0, prevented = 0, stopped = 0;
+  const event = { key: 'Enter', target: { closest: () => null },
+    preventDefault: () => prevented++, stopPropagation: () => stopped++ };
+  assert.equal(handleResetShortcut(event, () => resets++), true);
+  assert.equal(resets, 1); assert.equal(prevented, 1); assert.equal(stopped, 1);
+  handleResetShortcut({ ...event, repeat: true }, () => resets++);
+  assert.equal(resets, 1); assert.equal(prevented, 2);
+});
+
+test('入力欄・IME・修飾キー付きEnter・他キーはリセットしない', () => {
+  let resets = 0;
+  const event = { key: 'Enter', target: {}, preventDefault() { assert.fail('通常入力を止めない'); }, stopPropagation() {} };
+  for (const extra of [{ isComposing: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true },
+    { key: 'Escape' }, { target: { isContentEditable: true } }, { target: { closest: () => ({ tagName: 'INPUT' }) } }]) {
+    assert.equal(handleResetShortcut({ ...event, ...extra }, () => resets++), false);
+  }
+  assert.equal(resets, 0);
+});
 
 test("初期状態は選択画面で、装着していない", () => {
   const s = createExperience();

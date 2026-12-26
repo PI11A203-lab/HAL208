@@ -3,7 +3,7 @@
 // （main.js とテストで差し替えられるように）。
 // 写真はこのブラウザーのメモリーにだけ置き、待機に戻ると捨てる。
 // レシートの準備中に取り消した時は、登録を途中で止め、サーバーに届いたレシートも消す（#27 のレビュー）。
-// QR を表示した後の「終了」では消さない（来場者がスマホで保存できるよう、サーバーの有効期限まで残す）。
+// QRはEnterによるページ再読込まで表示し、写真はサーバーの有効期限まで残す。
 import {
   PURCHASE, PURCHASE_EVENTS as E, PURCHASE_TIMING, createPurchase, reducePurchase, purchaseActive,
   countdownLeft, shouldShoot, timedOut,
@@ -11,7 +11,7 @@ import {
 
 export function createPurchaseFlow({
   $, requestShot, register, drawQr, unregister = async () => {}, makeRequestId = () => null,
-  clock = () => performance.now() / 1000, urlApi = URL, timing = PURCHASE_TIMING, onChange = () => {},
+  clock = () => performance.now() / 1000, urlApi = URL, timing = PURCHASE_TIMING, onChange = () => {}, doc = globalThis.document,
 }) {
   let state = createPurchase();
   let photo = null, photoUrl = null;
@@ -53,8 +53,7 @@ export function createPurchaseFlow({
       $('pCountNum').textContent = state.shooting || left === 0 ? '0' : String(left);
     }
     if (phase === PURCHASE.QR) {
-      const left = Math.max(0, Math.ceil(timing.qrSec - (now - state.since)));
-      $('pQrTime').textContent = `この画面はあと ${left} 秒で閉じます`;
+      $('pQrTime').textContent = '写真の受取期限は最大10分です。次の体験はスタッフがEnterで再起動します。';
     }
   }
 
@@ -115,9 +114,15 @@ export function createPurchaseFlow({
   }
 
   $('pStart').onclick = () => dispatch({ type: E.START_COUNTDOWN });
-  $('pRetake').onclick = () => { dropPhoto(); dispatch({ type: E.RETAKE }); };
   $('pConfirm').onclick = () => { confirm(); };
-  for (const id of ['pNoticeCancel', 'pPreviewCancel', 'pDone', 'pErrorClose']) $(id).onclick = () => dispatch({ type: E.CANCEL });
+  // 写真確認中は写真・余白を押しても購入する。登録中とQRでは何もしない。
+  $('purchase').onclick = () => { if (state.phase === PURCHASE.PREVIEW) confirm(); };
+  doc?.addEventListener('click', () => { if (state.phase === PURCHASE.PREVIEW) confirm(); });
+  doc?.addEventListener('click', event => {
+    if (state.phase !== PURCHASE.QR) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+  }, true);
+  $('pErrorClose').onclick = () => dispatch({ type: E.CANCEL });
   render(clock());
 
   return {

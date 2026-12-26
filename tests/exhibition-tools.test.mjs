@@ -49,9 +49,9 @@ test('運用ガイドの操作名・キーが実装に存在する', async () =>
   // 受取ページ（スマホ側）は serve.mjs が返すので、その文言も画面の一部として扱う
   const screens = html + await read('project-chrome/js/receipt-page.js');
   const client = await read('project-chrome/js/receipt-client.js') + await read('scripts/receipt-server.mjs');
-  const labels = ['SKIP SEQUENCE', '装着して体験する', '? GUIDE', '撮影へ進む', '← BACK TO SELECT', 'RESET',
+  const labels = ['SKIP SEQUENCE', '装着して体験する', '? GUIDE', '写真を撮る', '← BACK TO SELECT', 'RESET',
     'スタッフ用設定 / SYSTEM', 'Volume', 'Effects quality', 'Room reflections', '計測情報を表示', 'ARM CONTROL',
-    'MASK', 'この装備を購入（体験）', '撮影へ進む', 'この写真で購入', '撮り直す', 'やめる', '画像を保存'];
+    'MASK', 'この装備を購入（体験）', '写真を撮る', 'この写真で購入', '画像を保存'];
   for (const label of labels) {
     assert.ok(doc.includes(label), `ガイドに「${label}」がありません`);
     assert.ok(screens.includes(label), `画面に「${label}」がありません。ガイドを更新してください`);
@@ -76,12 +76,11 @@ test('運用ガイドの操作名・キーが実装に存在する', async () =>
   }
   assert.match(await read('scripts/receipt-server.mjs'), /ttlMs: 10 \* 60 \* 1000/, '受取期限が10分ではありません。ガイドを更新してください');
   assert.ok(doc.includes('10分'));
-  assert.match(main, /e\.ctrlKey && e\.shiftKey && \(e\.key === "R"/, 'スタッフ用リセット（Ctrl+Shift+R）が見つかりません');
-  assert.match(main, /e\.key === "Enter"[\s\S]{0,120}doReset\(\)/, 'スタッフ用リセットのEnter実行が見つかりません');
+  assert.match(main, /handleResetShortcut\(e,[\s\S]{0,120}window\.location\.reload\(\)/, 'Enterのページ再読込が見つかりません');
   assert.match(main, /toLowerCase\(\) === "m"/, 'Mキーの消音が見つかりません');
   assert.match(main, /toLowerCase\(\) === "g"/, 'Gキーのテスト発射が見つかりません');
   assert.match(intro, /e\.key === 'Escape'/, '入店演出のEscが見つかりません');
-  for (const key of ['`Ctrl` + `Shift` + `R`', '`Enter`', '`Esc`', '`M` キー', '`G` キー']) {
+  for (const key of ['`Enter`', '`Esc`', '`M` キー', '`G` キー']) {
     assert.ok(doc.includes(key), `ガイドに ${key} がありません`);
   }
 });

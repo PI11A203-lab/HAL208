@@ -104,12 +104,17 @@ export function createCameraShop({ doc = document, onSelect = () => {} } = {}) {
   refresh();
   return {
     refresh,
+    reset() {
+      focused = 0; lastFeedback = ''; feedbackUntil = 0;
+      doc.body.classList.remove('shop-settings-open');
+      refresh();
+    },
     setState(nextPhase, ready) {
       phase = nextPhase; available = ready;
       $('gestureShop').hidden = phase !== 'select';
       refresh(); // 起動時に既存UIがボタンを有効化した後も、カメラ待機中は操作を止める
     },
-    get active() { return phase === 'select' && available && $('storeIntro').hidden && !doc.body.classList.contains('shop-settings-open') && $('staffConfirm').hidden; },
+    get active() { return phase === 'select' && available && $('storeIntro').hidden && !doc.body.classList.contains('shop-settings-open'); },
     updateGesture({ event, progress, state }, target, now, sample, hands = [], diagnostics) {
       if (event) lastGestureEvent = event;
       $('shopInputDebug').textContent = `DETECTED: ${diagnostics?.detected ?? hands.length} / ACCEPTED: ${diagnostics?.accepted ?? hands.length} / CONTINUITY: ${diagnostics?.retained ?? 0} / FILTER: ${diagnostics?.reason ?? '-'} / HANDS: ${hands.length} / ${hands.map(h => `#${h.id} ${h.label ?? '?'} ${h.state} pinch:${h.sample.ratio.toFixed(2)} three:${h.sample.gatherRatio.toFixed(2)}`).join(' | ')} / last: ${lastGestureEvent}`;

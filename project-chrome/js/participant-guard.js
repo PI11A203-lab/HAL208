@@ -9,28 +9,36 @@ function measure(points, aspect) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, width };
 }
 export function createParticipantGuard() {
-  let owner = null, seen = -Infinity, candidate = null, since = 0;
+  let owner = null, anchorWidth = 0, candidate = null, since = 0;
   return {
-    reset() { owner = candidate = null; seen = -Infinity; },
+    reset() { owner = candidate = null; anchorWidth = 0; },
     update(poses, now, aspect = 1) {
       const measured = poses.map((points, index) => ({ ...measure(points, aspect), index }))
         .filter(p => Number.isFinite(p.width));
-      if (owner && now - seen <= 1.2) {
-        const match = measured.filter(p => p.width / owner.width > 0.7 && p.width / owner.width < 1.4 &&
-          distance(p, owner, aspect) < owner.width * 0.65)
-          .sort((a, b) => distance(a, owner, aspect) - distance(b, owner, aspect))[0];
-        if (!match) return -1; // 見失った直後は後ろの人へ切り替えない
-        owner = match; seen = now; return match.index;
+      if (owner) {
+        const matches = measured.filter(p => p.width >= anchorWidth * 0.8 && p.width <= anchorWidth * 1.6 &&
+          p.width / owner.width > 0.8 && p.width / owner.width < 1.25 &&
+          distance(p, owner, aspect) < owner.width * 0.45);
+        if (matches.length !== 1) return -1; // 不明・重なり時は停止。時間経過で別人へ切り替えない。
+        owner = matches[0]; return owner.index;
       }
       owner = null;
-      const nearest = measured.filter(p => p.x >= 0.18 && p.x <= 0.82).sort((a, b) => b.width - a.width)[0];
+      const nearest = measured.filter(p => p.width >= 0.24 && p.x >= 0.3 && p.x <= 0.7).sort((a, b) => b.width - a.width)[0];
       if (!nearest) { candidate = null; return -1; }
       if (!candidate || distance(nearest, candidate, aspect) > nearest.width * 0.5 ||
           Math.abs(nearest.width / candidate.width - 1) > 0.3) { candidate = nearest; since = now; }
       if (now - since < 0.3) return -1;
-      owner = nearest; candidate = null; seen = now; return nearest.index;
+      owner = nearest; anchorWidth = nearest.width; candidate = null; return nearest.index;
     },
   };
+}
+
+export function participantFace(face, pose, age, aspect = 1) {
+  const body = measure(pose, aspect);
+  if (!body || age < 0 || age > 0.2 || !valid(pose?.[0]) || ![1, 234, 454].every(i => finitePoint(face?.[i]))) return false;
+  const width = distance(face[234], face[454], aspect);
+  return width >= body.width * 0.24 && width <= body.width * 0.85 &&
+    distance(face[1], pose[0], aspect) <= body.width * 0.18;
 }
 // 検出順ではなく、体験者の手首との距離と手の見かけの大きさで関連付ける。
 const palmSize = (hand, aspect) => Math.hypot((hand[5].x - hand[17].x) * aspect,
@@ -48,11 +56,11 @@ export function filterParticipantHands(hands, labels, pose, age, aspect = 1) {
   hands.forEach((hand, i) => {
     // HandLandmarkerはvisibilityを推論しない。既定値0をPoseの信頼度として判定しない。
     if (!finitePoint(hand?.[0]) || !finitePoint(hand?.[5]) || !finitePoint(hand?.[17])) return;
-    if (palmSize(hand, aspect) < body.width * 0.13) return;
+    if (palmSize(hand, aspect) < body.width * 0.17) return;
     sized++;
     wrists.forEach((wrist, j) => {
       const d = distance(hand[0], wrist.point, aspect);
-      if (d <= Math.max(0.06, Math.min(0.18, body.width * 0.45))) pairs.push({ i, j, d });
+      if (d <= Math.max(0.035, Math.min(0.1, body.width * 0.25))) pairs.push({ i, j, d });
     });
   });
   const usedHands = new Set(), usedWrists = new Set(), indices = [], sides = [];
@@ -87,9 +95,9 @@ export function createParticipantHands() {
       hands.forEach(hand => {
         if (accepted.includes(hand) || accepted.length >= 2 || ![0, 5, 17].every(j => finitePoint(hand?.[j]))) return;
         const size = palmSize(hand, aspect);
-        if (size < body.width * 0.1) return;
+        if (size < body.width * 0.17) return;
         const match = recent.map((m, j) => ({ m, j, d: distance(m.wrist, hand[0], aspect) }))
-          .filter(({ m, j, d }) => !used.has(j) && d < 0.14 && size / m.palm > 0.5 && size / m.palm < 1.8)
+          .filter(({ m, j, d }) => !used.has(j) && d < 0.08 && size / m.palm > 0.8 && size / m.palm < 1.3)
           .sort((a, b) => a.d - b.d)[0];
         if (!match) return;
         used.add(match.j); accepted.push(hand); acceptedLabels.push(match.m.label);

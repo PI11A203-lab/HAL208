@@ -149,6 +149,8 @@ export function createShopGesture() {
 export function clapTarget(scope) {
   if (scope === 'shop') return 'shopInstall';
   if (scope === 'action') return 'buy';
+  if (scope === 'purchase:notice') return 'pStart';
+  if (scope === 'purchase:preview') return 'pConfirm';
   return null;
 }
 

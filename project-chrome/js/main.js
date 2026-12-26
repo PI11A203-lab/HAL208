@@ -37,7 +37,7 @@ const skelCanvas = document.getElementById("skel");
 const skelCtx = skelCanvas.getContext("2d");
 const info = document.getElementById("info");
 const loadoutMenu = createLoadoutMenu(document);
-import { createParticipantGuard, createParticipantHands } from './participant-guard.js';
+import { createParticipantGuard, createParticipantHands, participantFace } from './participant-guard.js';
 const participantGuard = createParticipantGuard();
 const participantHands = createParticipantHands();
 let participantPose = null, participantAt = -Infinity;
@@ -51,7 +51,7 @@ const BETA = 0.02;        // One Euro：速度への感度（ピクセル単位�
 
 /* ---------------- One Euro フィルター ---------------- */
 import { OneEuro } from './tracking.js';
-import { createExperience, reduceExperience, armDisplayMode, EVENTS, PHASES } from './experience.js?v=2';
+import { createExperience, reduceExperience, armDisplayMode, handleResetShortcut, EVENTS, PHASES } from './experience.js?v=2';
 // 装着音の入口（#15）。腕のギミックの効果音（sfx.js）と名前が重ならないよう別名で読む
 import { createCameraInput } from './camera-input.js';
 
@@ -956,7 +956,7 @@ function drawCyber(c, r, poly, col, op, t) {
 
 function processFace(res, now) {
   const lm = res.faceLandmarks[0];
-  if (!lm) return;
+  if (!participantFace(lm, participantPose, now - participantAt, W / H)) return;
   const minC = 3.0 * Math.pow(0.1, settings.smooth);
   const reset = now - face.lastSeen > 0.3; // 長い欠落の後はフィルタをリセット
   for (const id of FIDS) {
@@ -1203,7 +1203,7 @@ function syncPhaseUI() {
   $("apply").disabled = exp.phase === PHASES.EQUIPPING || camState !== "ready";
   renderAppearance(); // 装着状態の表示も appState と exp から描き直す
   if (!action && purchase?.active) purchase.cancel();        // 体験中以外では購入を続けない（#22）
-  $("buy").hidden = !action || !!purchase?.active;
+  $("buy").hidden = true; // 体験画面の購入開始は拍手2回だけ。カーソルの誤選択を防ぐ。
   cameraShop?.setState(exp.phase, camState === "ready");
 }
 $("apply").onclick = () => {
@@ -1250,14 +1250,9 @@ $("back").onclick = () => {
   say("装備選択に戻りました。");
 };
 $("help").onclick = () => { $("guide").hidden = !$("guide").hidden; };
-let staffOpen = false;
-function setStaffConfirm(open) { staffOpen = open; $("staffConfirm").hidden = !open; }
 window.addEventListener("keydown", e => {
-  if (e.ctrlKey && e.shiftKey && (e.key === "R" || e.key === "r")) { e.preventDefault(); setStaffConfirm(true); return; }
-  if (!staffOpen) return;
-  if (e.key === "Enter") { e.preventDefault(); setStaffConfirm(false); doReset(); }
-  else if (e.key === "Escape") setStaffConfirm(false);
-});
+  handleResetShortcut(e, () => window.location.reload());
+}, { capture: true });
 $("showSkel").onchange = e => settings.showSkel = e.target.checked;
 $("showStaff").onchange = e => document.body.classList.toggle('show-staff', e.target.checked);
 $("smooth").oninput = e => settings.smooth = +e.target.value;
@@ -1325,6 +1320,9 @@ function doReset() {
   loadoutMenu.select('arms');
   $("apply").style.display = "";
   syncPhaseUI();
+  cameraShop.reset();
+  shopHands.reset(); pinchTargets.clear(); handPointer.reset(); gestureNavigation.clear(); handCursor.clear();
+  say("初期状態に戻しました。");
 }
 $("reset").onclick = doReset;
 $("gadgetMode").onclick = e => { const g = e.target.dataset.g; if (g) setGadgetKind(g); };
@@ -1486,7 +1484,7 @@ function gimmicksOn() { return armDisplayMode(exp) === 'action' && handMode.gimm
 const handCursor = createHandCursor({
   selector: '#panel button, #panel input[type=checkbox], #panel summary, #stage button, #storeIntro button, [data-hand-scroll]',
   scrollSpeed: HAND_POINTER.scrollSpeed,
-  exclude: 'details, #staffConfirm, .tab.locked, #shopItems', // 商品一覧では保持選択しない。明示的な「選ぶ」ボタンは代替操作に残す
+  exclude: 'details, .tab.locked, #shopItems, #buy', // 購入開始は拍手だけ。BACKは通常のカーソル対象。
   dwellSec: HAND_POINTER.dwellSec,
   cooldownSec: HAND_POINTER.cooldownSec,
   onSelect: () => playSfx("assemble-lock", { volume: 0.35, rate: 1.6 }),
@@ -1494,7 +1492,7 @@ const handCursor = createHandCursor({
 function visitorGestureScope() {
   return gestureScope({ phase: exp.phase, purchase: purchase?.phase ?? 'idle',
     intro: !$("storeIntro").hidden, settings: document.body.classList.contains('shop-settings-open'),
-    staff: !$("staffConfirm").hidden, ready: camState === 'ready' });
+    ready: camState === 'ready' });
 }
 function gestureRoot(scope) {
   if (scope === 'intro') return $("storeIntro");
@@ -1525,32 +1523,22 @@ function updateHandPointer(result, now) {
   }
 }
 
-let clapTimer;
-function resetClapHint() {
-  clearTimeout(clapTimer);
-  for (const id of ["shopInstall", "buy"]) $(id).querySelector("small").textContent = "拍手 × 2";
-}
-function showFirstClap(scope) {
-  resetClapHint();
-  const hint = $(clapTarget(scope)).querySelector("small");
-  hint.textContent = "あと1回";
-  clapTimer = setTimeout(resetClapHint, 1100);
-}
-const doubleClap = createDoubleClap(showFirstClap);
-const wristClap = createDoubleClap(showFirstClap);
+const doubleClap = createDoubleClap();
+const wristClap = createDoubleClap();
 function checkClap(hands, pose, now, scope) {
   const id = clapTarget(scope);
   const button = id && $(id);
   const detect = pose ? wristClap : doubleClap;
-  if (!button || button.hidden || button.disabled) {
+  const actionClap = scope === 'action' && exp.phase === PHASES.ACTION && !purchase?.active;
+  if (!actionClap && (!button || button.hidden || button.disabled)) {
     detect([], now, W / H, null);
     return false;
   }
   if (!detect(hands, now, W / H, scope, pose)) return false;
   shopHands.reset();
   pinchTargets.clear();
-  resetClapHint();
-  button.click();
+  if (actionClap) purchase.buy();
+  else button.click();
   return true;
 }
 function updateGestureInput({ hands, labels, diagnostics }, now) {
@@ -1606,7 +1594,7 @@ const CAM_MESSAGES = {
 // 映像サイズが決まった時に、サイズに依存するものをすべて揃える（W/H を固定のまま復帰しない）
 function applyVideoSize(w, h) {
   W = w; H = h;
-  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
+  participantHands.reset(); participantPose = null; participantAt = -Infinity;
   skelCanvas.width = W; skelCanvas.height = H;
   eyec.width = W; eyec.height = H;
   shotCanvas.width = W; shotCanvas.height = H;
@@ -1627,7 +1615,7 @@ function applyVideoSize(w, h) {
 function enterCameraLoss() {
   torsoDepth.visible = false;
   ARMS.forEach(a => a.hand.recovery.reset());
-  participantGuard.reset(); participantHands.reset(); participantPose = null; participantAt = -Infinity;
+  participantHands.reset(); participantPose = null; participantAt = -Infinity;
   cancelEquip();
   cancelCapture();
   ARMS.forEach(a => { a.g.visible = false; a.state = "lost"; });
@@ -1708,7 +1696,7 @@ function loop() {
       const ownerIndex = participantGuard.update(detected.landmarks ?? [], now, W / H);
       const currentPose = detected.landmarks?.[ownerIndex] ?? null;
       if (currentPose) { participantPose = currentPose; participantAt = now; }
-      else if (now - participantAt > 0.2) participantPose = null;
+      else { participantPose = null; participantHands.reset(); }
       const ownerMask = detected.segmentationMasks?.[ownerIndex];
       (detected.segmentationMasks ?? []).forEach((mask, i) => { if (i !== ownerIndex) mask.close(); });
       const result = { landmarks: currentPose ? [currentPose] : [],
